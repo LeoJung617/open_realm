@@ -1,0 +1,173 @@
+import * as THREE from 'three';
+import { createHumanoid, type HumanoidRig, type HumanAction } from '../models/humanoid';
+import { createWolf, createDeer, createBoar, createTroll, type BeastRig, type BeastAction } from '../models/creatures';
+import type { EnemyDef } from '../data/enemies';
+import { groundHeight, isWalkable } from '../logic/world';
+import { resolveCircle } from '../game/collision';
+import { lerpAngle } from './player';
+
+export type AIState = 'idle' | 'wander' | 'alert' | 'chase' | 'attack' | 'flee' | 'stagger' | 'dead' | 'return' | 'parley' | 'sleep';
+export type AttackKind = 'melee' | 'heavy' | 'ranged' | 'slam' | 'pounce' | 'bolt' | 'volley';
+
+let ENEMY_UID = 1;
+
+export class Enemy {
+  id = ENEMY_UID++;
+  def: EnemyDef;
+  root = new THREE.Group();
+  human?: HumanoidRig;
+  beast?: BeastRig;
+  pos = new THREE.Vector3();
+  home = new THREE.Vector3();
+  vel = new THREE.Vector3();
+  facing = Math.random() * Math.PI * 2;
+  hp: number;
+  maxHp: number;
+  level: number;
+  state: AIState = 'wander';
+  stateT = 0;
+  awareness = 0; // 0..1
+  hostile = true;
+  attackCd = 1;
+  attack: AttackKind = 'melee';
+  attackT = 0;
+  attackDur = 0.9;
+  strikeAt = 0.55;
+  struck = false;
+  phase = 0;
+  burning = 0;
+  burnDps = 0;
+  slowed = 0;
+  frozen = 0;
+  bleed = 0;
+  staggerResist = 0;
+  wanderTarget = new THREE.Vector3();
+  deadT = 0;
+  tag = ''; // quest tag (e.g. 'boss_wolf', 'bandit_camp')
+  radius: number;
+  height: number;
+  lastHitBySneak = false;
+  hitFlash = 0;
+  telegraph = 0; // 0..1 shown as ring for slams
+  bossIntroDone = false;
+  ally = false; // fights for the player
+  target: Enemy | null = null;
+  lootDropped = false;
+  private animAction: string = 'idle';
+  private animT = 0;
+
+  constructor(def: EnemyDef, x: number, z: number, levelBonus = 0) {
+    this.def = def;
+    this.level = def.level + levelBonus;
+    const hpScale = 1 + levelBonus * 0.18;
+    this.maxHp = Math.round(def.hp * hpScale);
+    this.hp = this.maxHp;
+    this.hostile = !def.passive;
+    const s = def.scale ?? 1;
+    switch (def.model) {
+      case 'wolf': this.beast = createWolf({ fur: 0x5b5148, scale: s }); break;
+      case 'hollowWolf': this.beast = createWolf({ hollow: true, glowEyes: 0xa060ff, scale: s }); break;
+      case 'wolfMother': this.beast = createWolf({ fur: 0x8a8580, hollow: true, glowEyes: 0xff9a3a, scale: s }); break;
+      case 'deer': this.beast = createDeer({ scale: s }); break;
+      case 'boar': this.beast = createBoar({ scale: s }); break;
+      case 'troll': this.beast = createTroll({ scale: s }); break;
+      case 'bandit': this.human = createHumanoid({ tunic: 0x4a3a2a, pants: 0x2e2a24, hairStyle: 'hood', helmet: 'hood', armor: 'leather', cape: null, skin: 0xc8956c, beard: Math.random() < 0.5, bulk: 1.1 }); this.human.setWeapon(Math.random() < 0.5 ? 'axe' : 'sword'); break;
+      case 'banditArcher': this.human = createHumanoid({ tunic: 0x3a4a2a, pants: 0x2e2a24, helmet: 'hood', armor: 'leather', cape: null, skin: 0xd1a07a }); this.human.setWeapon('bow'); break;
+      case 'skeleton': this.human = createHumanoid({ skeleton: true, glowEyes: 0x6ad0ff }); this.human.setWeapon('sword', 0x7a7a70); this.human.setShield(true, 0x4a3a2a); break;
+      case 'witch': this.human = createHumanoid({ robe: true, tunic: 0x2f3a24, helmet: 'hood', hairStyle: 'long', hair: 0x8a8a7a, skin: 0x9aa58a, glowEyes: 0x7aff6a, scale: s }); this.human.setWeapon('staff', 0x3a2a1a); break;
+      case 'knight': this.human = createHumanoid({ armor: 'plate', helmet: 'helm', cape: 0x241a30, tunic: 0x2a2a34, glowEyes: 0xa060ff, scale: s, bulk: 1.2 }); this.human.setWeapon('greatsword', 0x9090a0); break;
+      case 'king': this.human = createHumanoid({ armor: 'plate', helmet: 'crown', cape: 0x3a1050, tunic: 0x1a1020, glowEyes: 0xb070ff, skin: 0x8a8090, scale: s, bulk: 1.3, beard: true, hair: 0xbababa }); this.human.setWeapon('greatsword', 0x504060); break;
+    }
+    const rig = (this.human?.root ?? this.beast!.root);
+    this.root.add(rig);
+    this.radius = this.beast ? Math.max(0.5, (this.beast.length ?? 1.4) * 0.35) : 0.45 * s;
+    this.height = this.human ? this.human.height : this.beast!.height;
+    this.pos.set(x, groundHeight(x, z), z);
+    this.home.copy(this.pos);
+    this.wanderTarget.copy(this.pos);
+    this.root.position.copy(this.pos);
+    this.staggerResist = def.boss ? 0.85 : def.model === 'troll' ? 0.6 : 0;
+    this.root.traverse((o) => { if ((o as THREE.Mesh).isMesh) { o.castShadow = true; } });
+  }
+
+  get alive() { return this.state !== 'dead'; }
+  get isBoss() { return !!this.def.boss; }
+
+  setState(s: AIState) { this.state = s; this.stateT = 0; }
+
+  beginAttack(kind: AttackKind) {
+    this.attack = kind;
+    this.attackT = 0;
+    this.struck = false;
+    const map: Record<AttackKind, [number, number]> = {
+      melee: [0.95, 0.55], heavy: [1.4, 0.62], ranged: [1.3, 0.7], slam: [1.8, 0.7], pounce: [1.1, 0.5], bolt: [1.0, 0.6], volley: [1.6, 0.6],
+    };
+    const [d, s] = map[kind];
+    const spd = this.speedMult();
+    this.attackDur = d / Math.max(0.6, spd);
+    this.strikeAt = s;
+    this.setState('attack');
+  }
+
+  speedMult() {
+    let m = 1;
+    if (this.slowed > 0) m *= 0.5;
+    if (this.frozen > 0) m = 0;
+    const ph = this.def.phases?.[this.phase - 1];
+    if (ph) m *= ph.speedMult;
+    return m;
+  }
+
+  damageMult() {
+    const ph = this.def.phases?.[this.phase - 1];
+    return ph ? ph.damageMult : 1;
+  }
+
+  /** Move toward a point with collision and walkability. */
+  moveToward(tx: number, tz: number, speed: number, dt: number, stopDist = 0) {
+    const dx = tx - this.pos.x, dz = tz - this.pos.z;
+    const d = Math.hypot(dx, dz);
+    if (d <= stopDist + 0.01) { this.vel.multiplyScalar(Math.exp(-dt * 10)); return d; }
+    const vx = (dx / d) * speed, vz = (dz / d) * speed;
+    this.vel.x += (vx - this.vel.x) * (1 - Math.exp(-dt * 8));
+    this.vel.z += (vz - this.vel.z) * (1 - Math.exp(-dt * 8));
+    this.facing = lerpAngle(this.facing, Math.atan2(dx, dz), 1 - Math.exp(-dt * 8));
+    return d;
+  }
+
+  integrate(dt: number) {
+    let nx = this.pos.x + this.vel.x * dt, nz = this.pos.z + this.vel.z * dt;
+    const r = resolveCircle(nx, nz, this.radius * 0.8);
+    nx = r.x; nz = r.z;
+    if (isWalkable(nx, nz)) { this.pos.x = nx; this.pos.z = nz; }
+    else { this.vel.multiplyScalar(-0.3); }
+    const gy = Math.max(groundHeight(this.pos.x, this.pos.z), -0.9);
+    this.pos.y += (gy - this.pos.y) * (1 - Math.exp(-dt * 15));
+    this.root.position.copy(this.pos);
+    this.root.rotation.y = this.facing;
+  }
+
+  facePoint(x: number, z: number, dt: number, rate = 10) {
+    this.facing = lerpAngle(this.facing, Math.atan2(x - this.pos.x, z - this.pos.z), Math.min(1, dt * rate));
+  }
+
+  animate(dt: number) {
+    const speed = Math.hypot(this.vel.x, this.vel.z);
+    let action = 'idle';
+    let t = 0;
+    if (this.state === 'dead') { action = 'dead'; t = Math.min(1, this.deadT / 1.0); }
+    else if (this.state === 'stagger') { action = 'hit'; t = Math.min(1, this.stateT / 0.4); }
+    else if (this.state === 'attack') {
+      t = Math.min(1, this.attackT / this.attackDur);
+      if (this.beast) action = this.attack === 'pounce' ? 'pounce' : this.attack === 'slam' ? 'slam' : this.attack === 'volley' ? 'howl' : 'bite';
+      else action = this.attack === 'heavy' || this.attack === 'slam' ? 'heavy' : this.attack === 'ranged' ? 'bowDraw' : this.attack === 'bolt' || this.attack === 'volley' ? 'cast' : (['attack1', 'attack2', 'attack3'][this.id % 3]);
+    } else if (this.state === 'parley') { action = this.human ? 'talk' : 'idle'; t = (this.stateT % 2) / 2; }
+    else if (this.state === 'alert' && this.beast && this.def.model.includes('olf') && this.stateT < 1.2 && this.awareness > 0.5) { action = 'idle'; }
+    this.animAction = action; this.animT = t;
+    const frozenScale = this.frozen > 0 ? 0 : 1;
+    if (this.human) this.human.update(dt * frozenScale, { speed, action: action as HumanAction, actionT: t, crouch: this.state === 'sleep' });
+    else if (this.beast) this.beast.update(dt * frozenScale, { speed, action: (this.state === 'sleep' ? 'dead' : action) as BeastAction, actionT: this.state === 'sleep' ? 0.15 : t });
+  }
+
+  dispose() { this.human?.dispose(); this.beast?.dispose(); }
+}

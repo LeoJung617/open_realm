@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Open Realm — model gallery (dev)</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #1a1c1f; overflow: hidden; font: 13px system-ui, sans-serif; }
+    #hud { position: fixed; left: 10px; top: 10px; color: #e8e2d0; background: rgba(0,0,0,.45); padding: 6px 10px; border-radius: 6px; }
+    #hud a { color: #f0c870; margin-right: 8px; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <a href="?view=overview">overview</a><a href="?view=chars">characters</a><a href="?view=chars2">characters 2</a><a href="?view=face">face</a><a href="?view=poses">poses</a><a href="?view=poses2">poses 2</a><a href="?view=buildings">buildings</a><a href="?view=house">house</a><a href="?view=castle">castle</a><a href="?view=props">props</a><a href="?view=ruins">ruins</a><a href="?view=creatures">creatures</a><a href="?view=wolf">wolf</a><a href="?view=nature">nature</a>
+    <span id="stats"></span>
+  </div>
+  <script type="module" src="/src/models/gallery.ts"></script>
+</body>
+</html>

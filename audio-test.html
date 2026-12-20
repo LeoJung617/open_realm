@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:," />
+    <title>Open Realm — 사운드 시험대</title>
+    <style>
+      :root { color-scheme: dark; }
+      body { margin: 0; padding: 18px 22px 40px; background: radial-gradient(circle at 30% 0%, #2a2420, #121010 70%); color: #e4d8c0; font: 14px/1.4 Georgia, 'Noto Serif KR', serif; }
+      h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: 0.04em; color: #f0dca8; }
+      h2 { font-size: 15px; margin: 18px 0 8px; color: #d6b878; border-bottom: 1px solid #4a3e30; padding-bottom: 4px; }
+      .hint { color: #9c8f78; font-size: 12px; margin: 0 0 10px; }
+      .grid { display: flex; flex-wrap: wrap; gap: 6px; }
+      button { background: #2e2620; color: #ecdcb8; border: 1px solid #5c4a34; border-radius: 4px; padding: 6px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
+      button:hover { background: #3c3128; border-color: #a0804c; }
+      button.on { background: #6b4f24; border-color: #e0b060; color: #fff4d8; }
+      button.big { font-size: 15px; padding: 10px 18px; }
+      .row { display: flex; gap: 18px; flex-wrap: wrap; align-items: center; }
+      label { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; }
+      input[type=range] { width: 140px; accent-color: #c89848; }
+      select { background: #2e2620; color: #ecdcb8; border: 1px solid #5c4a34; padding: 4px; }
+      #meter { width: 260px; height: 12px; background: #1c1814; border: 1px solid #4a3e30; position: relative; }
+      #meterFill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: linear-gradient(90deg, #7a9a4a, #d8b040, #c84a30); }
+      #stats { font-family: Consolas, monospace; font-size: 12px; color: #a99c84; }
+      .group-title { width: 100%; font-size: 12px; color: #9c8f78; margin-top: 6px; }
+    </style>
+  </head>
+  <body>
+    <h1>잿빛 왕관 — 사운드 시험대</h1>
+    <p class="hint">모든 소리는 코드로 합성됩니다 (외부 음원 없음). 먼저 「소리 켜기」를 누르세요.</p>
+    <div class="row">
+      <button id="unlock" class="big">소리 켜기</button>
+      <div id="meter"><div id="meterFill"></div></div>
+      <span id="stats">-</span>
+    </div>
+
+    <h2>음량</h2>
+    <div class="row" id="volumes"></div>
+
+    <h2>음악 분위기</h2>
+    <div class="grid" id="moods"></div>
+
+    <h2>환경음</h2>
+    <div class="row" id="ambient"></div>
+
+    <h2>효과</h2>
+    <div class="row">
+      <label>먹먹함 <input type="range" id="muffle" min="0" max="1" step="0.01" value="0" /></label>
+      <button id="duck">음악 덕킹 2초</button>
+      <button id="spam">연타 시험 (40회)</button>
+    </div>
+
+    <h2>효과음</h2>
+    <div class="row">
+      <label>거리(m) <input type="range" id="dist" min="0" max="60" step="1" value="0" /> <span id="distV">0</span></label>
+      <label>좌우 <input type="range" id="pan" min="-1" max="1" step="0.1" value="0" /></label>
+    </div>
+    <div class="grid" id="sfx"></div>
+
+    <script type="module" src="/src/audio/test-page.ts"></script>
+  </body>
+</html>

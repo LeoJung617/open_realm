@@ -1,0 +1,57 @@
+/** Short ambient lines for minor NPCs without a dialogue graph. Picked by time of day and story progress. */
+export const BARKS: Record<string, { early: string[]; mid: string[]; late: string[] }> = {
+  villager: {
+    early: [
+      '어젯밤 그 늑대들…… 눈이 보랏빛이었어. 짐승 눈이 아니었다고.',
+      '촌장님 말로는 북쪽 성에서 시작된 일이래. 왕이 미쳤다는 소문, 정말일까?',
+      '해가 지면 문을 걸어 잠가. 요즘 밤은 우리 편이 아니야.',
+    ],
+    mid: [
+      '당신 이야기를 들었어. 조각을 찾아다닌다며? 늪 마녀한테는 조심해.',
+      '마른 풀은 불이 잘 붙어. 숲 근처에서 불장난했다간 다 타 버려.',
+      '비 오는 밤엔 발소리가 묻혀. 사냥꾼들은 그걸 노리지.',
+    ],
+    late: [
+      '하늘의 금이 점점 커져. 당신이 끝내 줄 거라 믿어.',
+      '성으로 간다고? 신의 가호가 있기를.',
+    ],
+  },
+  guard: {
+    early: [
+      '경비대장님은 초소에 계시오. 도적 놈들 때문에 골치가 아프시지.',
+      '길 밖으로 나가면 내 책임은 아니오.',
+    ],
+    mid: [
+      '망루 아래 도적들이 길을 끊었소. 대장님께 말씀드려 보시오.',
+      '서리봉 쪽은 눈보라가 심하오. 따뜻한 걸 챙기시오.',
+    ],
+    late: [
+      '세 조각이라니…… 정말 해낼 줄은 몰랐소.',
+    ],
+  },
+};
+
+export const CAMP_TEXT = {
+  title: '모닥불',
+  body: '불씨가 낮게 타오른다. 몸을 녹이고 숨을 고른다.',
+  rest: '쉬고 저장하기',
+  toNight: '밤까지 기다리기',
+  toMorning: '아침까지 기다리기',
+  leave: '일어선다',
+  rested: '푹 쉬었다. 이곳이 새로운 쉼터가 되었다.',
+  enemiesNear: '적이 가까이 있어 쉴 수 없다',
+};
+
+export const SHARD_TEXT = {
+  guarded: (name: string) => `${name}의 기척이 너무 가깝다. 들키지 않게 다가가거나, 쓰러뜨려야 한다.`,
+  stealth: '어미늑대가 눈치채기 전에 조각을 쥐었다. 숨소리 하나 내지 않고.',
+  taken: '왕관 조각이 손안에서 차갑게 맥동한다.',
+  talkFirst: (name: string) => `${name}이(가) 조각을 지키고 있다. 먼저 상대해야 한다.`,
+};
+
+export const MISC_TEXT = {
+  chestEmpty: '빈 상자다.',
+  chestOpened: '상자를 열었다',
+  barrier: '보랏빛 결계가 손끝을 밀어낸다. 왕관 조각 세 개가 필요하다.',
+  barrierOpen: '세 조각이 공명하자 결계가 산산이 흩어졌다! 성문이 열린다.',
+};

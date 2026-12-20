@@ -1,0 +1,779 @@
+import * as THREE from 'three';
+import { Engine } from '../core/engine';
+import { Input } from '../core/input';
+import { ThirdPersonCamera } from './camera';
+import { UI, type UIActions } from '../ui/ui';
+import { SkySystem } from '../world/sky';
+import { createTerrain } from '../world/terrain';
+import { createWater } from '../world/water';
+import { Vegetation } from '../world/vegetation';
+import { GrassSystem } from '../world/grass';
+import { buildSettlements, type Settlements } from '../world/settlements';
+import { FX } from '../fx/particles';
+import { Player } from '../entities/player';
+import { Npc, NPCS } from '../entities/npc';
+import { Enemy } from '../entities/enemy';
+import { createState, DEFAULT_SETTINGS, type GameState, type Settings } from './state';
+import { LOC, LOCATIONS, regionAt, groundHeight, CAMPS, regionMasks } from '../logic/world';
+import { createRng, type Rng } from '../logic/rng';
+import { gainSkillXp, spendAttr, SKILL_NAMES, type SkillId } from '../logic/progression';
+import { takePerk, perkMods, getPerk, type PerkMods } from '../logic/perks';
+import { aggregateStats, makeItem, type Item, type Stats, RARITY_NAMES, itemValue } from '../logic/items';
+import { addItem, equip, unequip, removeItem, equippedItems, findItem, countOf, isEquipped } from '../logic/inventory';
+import { weatherEffects, nextWeather, timeInfo, clockString, WEATHER_INTERVAL, WEATHER_NAMES } from '../logic/weather';
+import { staminaCost, STAMINA_REGEN, MANA_REGEN } from '../logic/combat';
+import { audio } from '../audio/audio';
+import { SPELLS } from '../data/spells';
+import { ENEMIES } from '../data/enemies';
+import { SPAWNS, BOSSES, type SpawnPoint } from './spawns';
+import { Combat } from './combat';
+import { updateAI } from './ai';
+import { Interactions } from './interact';
+import { FireSystem } from './fire';
+import { Pickups } from './pickups';
+import { saveGame, loadGame, hasSave, deleteSave } from './persistence';
+import { questApi } from './quests';
+import { queryNear } from './collision';
+
+export type Mode = 'loading' | 'title' | 'story' | 'play' | 'dialogue' | 'menu' | 'shop' | 'reader' | 'dead' | 'ending';
+
+const DAY_SECONDS = 720; // 12 real minutes per in-game day
+
+export class Game {
+  engine: Engine;
+  input: Input;
+  cam: ThirdPersonCamera;
+  ui: UI;
+  sky!: SkySystem;
+  water!: ReturnType<typeof createWater>;
+  veg!: Vegetation;
+  grass!: GrassSystem;
+  settle!: Settlements;
+  fx!: FX;
+  player!: Player;
+  npcs: Npc[] = [];
+  enemies: Enemy[] = [];
+  state: GameState = createState();
+  settings: Settings = { ...DEFAULT_SETTINGS };
+  rng: Rng = createRng(Date.now() & 0xffff);
+  mode: Mode = 'loading';
+  combat!: Combat;
+  interact!: Interactions;
+  fire!: FireSystem;
+  pickups!: Pickups;
+  stats!: Stats;
+  mods!: PerkMods;
+  cooldowns: Record<string, number> = {};
+  spawnState = new Map<string, { alive: Enemy[]; deadAt: number }>();
+  time = 0;
+  weatherFx = { rain: 0, fog: 0, wind: 0.3 };
+  shardObjs: Partial<Record<1 | 2 | 3, THREE.Object3D>> = {};
+  maxAwareness = 0;
+  inCombat = 0;
+  lastRegion = '';
+  autosaveT = 0;
+  titleOrbit = 0;
+  hints = new Set<string>();
+  bossTarget: Enemy | null = null;
+  wardT = 0;
+  ward = 0;
+  slowMo = 1;
+  private musicMood = '';
+  lantern = new THREE.PointLight(0xffb070, 0, 16, 1.4);
+
+  constructor() {
+    const app = document.getElementById('app')!;
+    this.engine = new Engine(app);
+    this.input = new Input(this.engine.renderer.domElement);
+    this.input.isTouch = matchMedia('(pointer: coarse)').matches;
+    this.cam = new ThirdPersonCamera(this.engine.camera);
+    this.ui = new UI();
+    (window as any).__game = this;
+    (window as any).__engine = this.engine;
+    (window as any).__debug = { queryNear };
+  }
+
+  // ===================================================================== setup
+  async init(progress: (f: number, label: string) => Promise<void>) {
+    const scene = this.engine.scene;
+    await progress(0.05, '대지를 빚는 중');
+    scene.add(createTerrain());
+    this.sky = new SkySystem(scene);
+    this.water = createWater();
+    scene.add(this.water.mesh);
+    await progress(0.3, '숲을 키우는 중');
+    this.veg = new Vegetation();
+    scene.add(this.veg.group);
+    this.grass = new GrassSystem();
+    scene.add(this.grass.group);
+    await progress(0.55, '마을을 세우는 중');
+    this.settle = buildSettlements();
+    scene.add(this.settle.group);
+    this.fx = new FX();
+    scene.add(this.fx.group);
+    await progress(0.75, '사람들을 깨우는 중');
+    this.player = new Player();
+    scene.add(this.player.root);
+    scene.add(this.lantern);
+    for (const d of NPCS) { const n = new Npc(d); this.npcs.push(n); scene.add(n.root); }
+    this.combat = new Combat(this);
+    this.interact = new Interactions(this);
+    this.fire = new FireSystem(this);
+    this.pickups = new Pickups(this);
+    this.ui.bind(this.state, this.settings, this.uiActions());
+    this.ui.statsSummary = () => this.statsSummary();
+    this.loadSettings();
+    this.applySettings();
+    await progress(0.95, '불을 지피는 중');
+    this.engine.onUpdate((dt, t) => this.update(dt, t));
+    // warm up shaders by rendering a frame
+    this.player.placeAt(LOC.ashford.x, LOC.ashford.z + 60);
+    this.engine.renderer.compile(scene, this.engine.camera);
+  }
+
+  start() { this.engine.start(); }
+
+  // ===================================================================== state helpers
+  recalcStats() {
+    this.stats = aggregateStats(equippedItems(this.state.inventory));
+    this.mods = perkMods(this.state.progress.perks);
+    const p = this.state.progress;
+    this.maxHp = p.maxHp + (this.stats.maxHp ?? 0);
+    this.maxMp = p.maxMp + (this.stats.maxMp ?? 0);
+    this.maxSp = p.maxSp + (this.stats.maxSp ?? 0);
+    const w = this.stats.weapon;
+    this.player.weaponMode = w === 'bow' ? 'bow' : w === 'staff' ? 'staff' : 'melee';
+    this.player.speedMult = 1 + (this.stats.moveSpeed ?? 0) / 100;
+    // visuals
+    const inv = this.state.inventory;
+    const wItem = inv.equipped.weapon ? findItem(inv, inv.equipped.weapon) : null;
+    this.player.rig.setWeapon((w ?? 'none') as any, wItem?.tint);
+    const sh = inv.equipped.offhand ? findItem(inv, inv.equipped.offhand) : null;
+    this.player.rig.setShield(!!sh, sh?.tint);
+    const body = inv.equipped.body ? findItem(inv, inv.equipped.body) : null;
+    const head = inv.equipped.head ? findItem(inv, inv.equipped.head) : null;
+    this.player.rig.setColors({
+      armor: body?.baseId === 'plate_armor' ? 'plate' : body ? 'leather' : 'cloth',
+      helmet: head ? (head.baseId === 'iron_helm' ? 'helm' : 'hood') : 'none',
+      tunic: body?.tint ?? (body ? 0x5a4632 : 0x6b4a2e),
+    });
+    this.state.hp = Math.min(this.state.hp, this.maxHp);
+    this.state.mp = Math.min(this.state.mp, this.maxMp);
+    this.state.sp = Math.min(this.state.sp, this.maxSp);
+  }
+  maxHp = 100; maxMp = 60; maxSp = 100;
+
+  gainXp(skill: SkillId, amount: number) {
+    const r = gainSkillXp(this.state.progress, skill, amount);
+    for (const su of r.skillUps) {
+      this.ui.notify(`<b>${SKILL_NAMES[su.skill]}</b> 숙련이 <b>${su.level}</b>(으)로 올랐다`, 'skill');
+      audio.play('skillUp', { volume: 0.7 });
+    }
+    if (r.levelUps > 0) {
+      this.ui.banner('레벨 업', `레벨 ${this.state.progress.charLevel}`);
+      this.ui.notify(`특성을 고를 수 있다 — <b>K</b>`, 'level', 6);
+      audio.play('levelUp');
+      audio.duck(2);
+      this.fx.heal(this.player.pos.x, this.player.pos.y, this.player.pos.z);
+    }
+    if (r.skillUps.length || r.levelUps) this.recalcStats();
+  }
+
+  giveItem(item: Item, silent = false) {
+    addItem(this.state.inventory, item);
+    this.state.stats.itemsFound++;
+    if (!silent) {
+      const cls = item.kind === 'equip' ? `loot ${item.rarity}` : 'loot';
+      this.ui.notify(`<span class="r-${item.rarity}">${item.name}</span>${(item.stack ?? 1) > 1 ? ' ×' + item.stack : ''} 획득`, cls);
+      audio.play('pickup', { volume: 0.6 });
+    }
+    questApi.onItem(this, item.baseId);
+  }
+  giveGold(n: number) {
+    this.state.inventory.gold += n;
+    this.state.stats.goldEarned += n;
+    this.ui.notify(`금화 <span class="gold">${n}</span>`, 'loot', 2.5);
+    audio.play('gold', { volume: 0.6 });
+  }
+
+  flag(f: string) { return !!this.state.flags[f]; }
+  setFlag(f: string, v = true) { this.state.flags[f] = v; questApi.onFlag(this, f); }
+
+  isNight() { return timeInfo(this.state.dayTime).isNight; }
+
+  private _fv = new THREE.Vector3();
+  /** Floating combat text at a world position. */
+  floatAt(pos: THREE.Vector3, text: string, cls = '') {
+    const v = this._fv.copy(pos);
+    if (cls === 'heal' || cls === 'player') v.y += 0;
+    v.project(this.engine.camera);
+    if (v.z > 1) return;
+    const W = window.innerWidth, H = window.innerHeight;
+    this.ui.floatText((v.x * 0.5 + 0.5) * W + (Math.random() - 0.5) * 24, (-v.y * 0.5 + 0.5) * H, text, cls);
+  }
+
+  // ===================================================================== new / continue
+  newGame() {
+    deleteSave();
+    this.state = createState();
+    this.ui.bind(this.state, this.settings, this.uiActions());
+    const inv = this.state.inventory;
+    const sword = makeItem('rusty_sword'); addItem(inv, sword); equip(inv, sword.uid);
+    addItem(inv, makeItem('padded_armor')); equip(inv, inv.items[inv.items.length - 1].uid);
+    addItem(inv, makeItem('hunting_bow'));
+    addItem(inv, makeItem('potion_hp', { count: 3 }));
+    addItem(inv, makeItem('bread', { count: 2 }));
+    this.resetWorld();
+    this.recalcStats();
+    this.state.hp = this.maxHp; this.state.mp = this.maxMp; this.state.sp = this.maxSp;
+    this.player.placeAt(this.state.player.x, this.state.player.z);
+    this.player.facing = Math.PI;
+    this.cam.yaw = 0; this.cam.pitch = 0.25; this.cam.targetDistance = 6.5; this.cam.distance = 6.5;
+    questApi.start(this, 'main');
+    this.state.started = true;
+    this.spawnOpeningWolves();
+  }
+
+  continueGame(): boolean {
+    const s = loadGame();
+    if (!s) return false;
+    this.state = s;
+    this.ui.bind(this.state, this.settings, this.uiActions());
+    this.resetWorld();
+    this.recalcStats();
+    this.player.placeAt(s.player.x, s.player.z);
+    this.player.facing = s.player.facing;
+    this.cam.yaw = -s.player.facing + Math.PI;
+    // restore shard pedestals / bosses
+    return true;
+  }
+
+  resetWorld() {
+    for (const e of this.enemies) { this.engine.scene.remove(e.root); e.dispose(); }
+    this.enemies = [];
+    this.spawnState.clear();
+    this.pickups.clear();
+    this.fire.clear();
+    this.player.revive();
+    // bosses (unless resolved)
+    for (const b of BOSSES) {
+      if (this.state.defeated.includes(b.id)) continue;
+      if (b.id === 'boss_witch' && this.flag('shard2')) continue;
+      if (b.id === 'boss_knight' && this.flag('shard3')) continue;
+      if (b.id === 'boss_wolf' && this.flag('shard1')) continue;
+      const e = this.spawnEnemy(b.enemy, b.x, b.z, 0, b.tag);
+      if (b.parley) { e.hostile = false; e.state = 'parley'; }
+      if (b.id === 'boss_king') { e.state = 'parley'; e.hostile = false; }
+      if (b.id === 'boss_wolf') e.home.set(b.x, groundHeight(b.x, b.z), b.z);
+    }
+    // shards on altars
+    for (const n of [1, 2, 3] as const) {
+      if (this.shardObjs[n]) { this.engine.scene.remove(this.shardObjs[n]!); delete this.shardObjs[n]; }
+      if (!this.flag(`shard${n}`)) this.interact.placeShard(n);
+    }
+    this.interact.syncCastle();
+  }
+
+  spawnEnemy(id: string, x: number, z: number, levelBonus = 0, tag = ''): Enemy {
+    const def = ENEMIES[id];
+    const e = new Enemy(def, x, z, levelBonus);
+    e.tag = tag;
+    if (def.boss) {
+      e.root.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
+      if (id === 'hollowKing') {
+        const peaceful = ['shard1_stealth', 'shard2_peace', 'malrec_ally'].filter((f) => this.flag(f)).length;
+        e.maxHp = Math.round(e.maxHp * (1 - 0.12 * peaceful)); e.hp = e.maxHp;
+      }
+    }
+    this.enemies.push(e);
+    this.engine.scene.add(e.root);
+    return e;
+  }
+
+  spawnOpeningWolves() {
+    if (this.flag('opening_done')) return;
+    const pts: [number, number][] = [[-6, 352], [8, 356], [0, 345]];
+    for (const [x, z] of pts) {
+      const e = this.spawnEnemy('hollowWolf', x, z, -1, 'opening');
+      e.maxHp = Math.round(e.maxHp * 0.6); e.hp = e.maxHp;
+      e.awareness = 1; e.setState('chase');
+    }
+  }
+
+  // ===================================================================== settings
+  loadSettings() {
+    try { const s = JSON.parse(localStorage.getItem('openrealm.settings') || 'null'); if (s && typeof s === 'object') Object.assign(this.settings, s); } catch { /* ignore */ }
+  }
+  applySettings() {
+    const q = this.settings.quality;
+    this.engine.setQuality(q);
+    this.grass.setDensity(q === 'high' ? 1 : q === 'medium' ? 0.55 : 0);
+    audio.setVolumes({ master: this.settings.master, music: this.settings.music, sfx: this.settings.sfx, ambient: this.settings.sfx });
+    this.cam.sensitivity = 0.0024 * this.settings.sensitivity;
+    localStorage.setItem('openrealm.settings', JSON.stringify(this.settings));
+  }
+
+  // ===================================================================== UI bridge
+  uiActions(): UIActions {
+    return {
+      equip: (uid) => { equip(this.state.inventory, uid); audio.play('equip'); this.recalcStats(); this.ui.renderMenu(); },
+      unequip: (slot) => { unequip(this.state.inventory, slot); audio.play('equip'); this.recalcStats(); this.ui.renderMenu(); },
+      useItem: (uid) => { this.useItem(uid); this.ui.renderMenu(); },
+      dropItem: (uid) => { removeItem(this.state.inventory, uid); this.ui.renderMenu(); },
+      takePerk: (id) => {
+        if (takePerk(this.state.progress, id)) { const pk = getPerk(id); audio.play('levelUp', { volume: 0.5 }); this.ui.notify(`특성 습득: <b>${pk?.name}</b>`, 'level'); this.recalcStats(); }
+        this.ui.renderMenu();
+      },
+      spendAttr: (k) => { spendAttr(this.state.progress, k); this.recalcStats(); if (k === 'hp') this.state.hp = this.maxHp; if (k === 'mp') this.state.mp = this.maxMp; if (k === 'sp') this.state.sp = this.maxSp; audio.play('uiClick'); this.ui.renderMenu(); },
+      setHotbar: (slot, spell) => { const hb = this.state.hotbar; for (let i = 0; i < 4; i++) if (hb[i] === spell) hb[i] = null; hb[slot] = spell; this.ui.renderMenu(); },
+      track: (id) => { this.state.quests.tracked = id; },
+      setSetting: (k, v) => { (this.settings as any)[k] = v; this.applySettings(); },
+      closeMenu: () => this.closeMenu(),
+      saveGame: () => { this.save(); },
+      quitToTitle: () => { this.save(); location.reload(); },
+      itemStatsLines: (it) => this.itemStatsLines(it),
+      questView: () => questApi.view(this),
+      playerMapPos: () => ({ x: this.player.pos.x, z: this.player.pos.z, facing: this.player.facing }),
+      questTarget: () => questApi.target(this),
+    };
+  }
+
+  itemStatsLines(it: Item): { lines: string[]; compare: string[] } {
+    const lines: string[] = [];
+    if (it.damage) lines.push(`피해 <b>${it.damage}</b>`);
+    if (it.armor) lines.push(`방어 <b>${it.armor}</b>`);
+    for (const a of it.affixes) lines.push(`<span class="af">${a.text}</span>`);
+    if (it.potency) { const p = it.potency; lines.push([p.hp ? `체력 +${p.hp}` : '', p.mp ? `마나 +${p.mp}` : '', p.sp ? `기력 +${p.sp}` : ''].filter(Boolean).join(' · ')); }
+    if (it.spell && SPELLS[it.spell]) lines.push(`주문 「${SPELLS[it.spell].name}」을(를) 배운다`);
+    lines.push(`<span style="color:var(--ink-faint)">가치 ${itemValue(it)}금</span>`);
+    const compare: string[] = [];
+    if (it.slot && it.kind === 'equip' && !isEquipped(this.state.inventory, it.uid)) {
+      const cur = this.state.inventory.equipped[it.slot] ? findItem(this.state.inventory, this.state.inventory.equipped[it.slot]!) : null;
+      if (cur) {
+        if (it.damage !== undefined || cur.damage !== undefined) { const d = (it.damage ?? 0) - (cur.damage ?? 0); if (d) compare.push(`피해 <span class="${d > 0 ? 'up' : 'down'}">${d > 0 ? '+' : ''}${d}</span> (장착 중: ${cur.name})`); }
+        if (it.armor !== undefined || cur.armor !== undefined) { const d = (it.armor ?? 0) - (cur.armor ?? 0); if (d) compare.push(`방어 <span class="${d > 0 ? 'up' : 'down'}">${d > 0 ? '+' : ''}${d}</span> (장착 중: ${cur.name})`); }
+      }
+    }
+    return { lines, compare };
+  }
+
+  statsSummary(): [string, string][] {
+    const s = this.stats;
+    const w = this.state.inventory.equipped.weapon ? findItem(this.state.inventory, this.state.inventory.equipped.weapon) : null;
+    const out: [string, string][] = [
+      ['체력', `${Math.ceil(this.state.hp)} / ${this.maxHp}`], ['마나', `${Math.ceil(this.state.mp)} / ${this.maxMp}`], ['기력', `${Math.ceil(this.state.sp)} / ${this.maxSp}`],
+      ['무기 피해', String(w?.damage ?? 3)], ['방어', String(Math.round(s.armor ?? 0))],
+    ];
+    if (s.fireDmg) out.push(['화염 피해', `+${s.fireDmg}`]);
+    if (s.frostDmg) out.push(['냉기 피해', `+${s.frostDmg}`]);
+    if (s.critChance) out.push(['치명타', `${s.critChance}%`]);
+    if (s.lifeSteal) out.push(['생명력 흡수', `${s.lifeSteal}%`]);
+    if (s.stealth) out.push(['은신', `+${s.stealth}`]);
+    if (s.moveSpeed) out.push(['이동 속도', `+${s.moveSpeed}%`]);
+    if (s.spellPower) out.push(['주문력', `+${s.spellPower}%`]);
+    return out;
+  }
+
+  useItem(uid: string) {
+    const inv = this.state.inventory;
+    const it = findItem(inv, uid);
+    if (!it) return;
+    if (it.kind === 'equip') { equip(inv, uid); this.recalcStats(); return; }
+    if (it.kind === 'consumable' && it.potency) {
+      const p = it.potency;
+      if (p.hp) { this.state.hp = Math.min(this.maxHp, this.state.hp + p.hp); this.floatAt(this.player.pos, `+${p.hp}`, 'heal'); }
+      if (p.mp) this.state.mp = Math.min(this.maxMp, this.state.mp + p.mp);
+      if (p.sp) this.state.sp = Math.min(this.maxSp, this.state.sp + p.sp);
+      removeItem(inv, uid, 1);
+      audio.play('potion');
+      return;
+    }
+    if (it.kind === 'tome' && it.spell) {
+      if (!this.state.spells.includes(it.spell)) {
+        this.state.spells.push(it.spell);
+        const slot = this.state.hotbar.indexOf(null);
+        if (slot >= 0) this.state.hotbar[slot] = it.spell;
+        this.ui.notify(`새 주문을 익혔다: <b>${SPELLS[it.spell].name}</b>`, 'level');
+        audio.play('pageTurn');
+      }
+      removeItem(inv, uid, 1);
+      return;
+    }
+    if (it.kind === 'quest' || it.kind === 'material') {
+      if (it.desc) { this.openReader(it.name, it.desc); }
+    }
+  }
+
+  quickPotion() {
+    const inv = this.state.inventory;
+    const pots = inv.items.filter((i) => i.kind === 'consumable' && i.potency?.hp).sort((a, b) => (a.potency!.hp! - b.potency!.hp!));
+    const need = this.maxHp - this.state.hp;
+    const pick = pots.find((p) => p.potency!.hp! >= need * 0.8) ?? pots[pots.length - 1];
+    if (!pick) { this.ui.notify('물약이 없다', 'warn', 2); audio.play('error'); return; }
+    this.useItem(pick.uid);
+  }
+
+  // ===================================================================== menus & modes
+  openMenu(tab: 'inventory' | 'skills' | 'map' | 'journal' | 'settings') {
+    if (this.mode !== 'play' && this.mode !== 'menu') return;
+    this.mode = 'menu';
+    this.ui.openMenu(tab);
+    this.input.exitLock();
+    audio.play('uiOpen');
+    audio.setMuffle(0.6);
+  }
+  closeMenu() {
+    this.ui.closeMenu();
+    if (this.mode === 'menu' || this.mode === 'shop') { this.mode = 'play'; this.input.requestLock(); }
+    audio.play('uiClose');
+    audio.setMuffle(0);
+  }
+  openReader(title: string, text: string) {
+    const prev = this.mode;
+    this.mode = 'reader';
+    this.input.exitLock();
+    audio.play('pageTurn');
+    this.ui.showReader(title, text, () => { this.mode = prev === 'reader' ? 'play' : prev; if (this.mode === 'play') this.input.requestLock(); });
+  }
+
+  save() {
+    const s = this.state;
+    s.player = { x: this.player.pos.x, z: this.player.pos.z, facing: this.player.facing };
+    saveGame(s);
+    this.ui.notify('저장했다', '', 2);
+  }
+
+  // ===================================================================== main update
+  update(dt: number, t: number) {
+    this.time = t;
+    const realDt = dt;
+    dt *= this.slowMo;
+    const input = this.input;
+
+    if (this.mode === 'title' || this.mode === 'story' || this.mode === 'loading') {
+      this.updateTitle(realDt, t);
+      input.endFrame();
+      return;
+    }
+
+    // ---------- UI keys
+    if (this.mode === 'play') {
+      if (input.uiPressed('inventory')) this.openMenu('inventory');
+      else if (input.uiPressed('skills')) this.openMenu('skills');
+      else if (input.uiPressed('map')) this.openMenu('map');
+      else if (input.uiPressed('journal')) this.openMenu('journal');
+      else if (input.uiPressed('menu')) this.openMenu('settings');
+    } else if (this.mode === 'menu') {
+      const map: [string, any][] = [['inventory', 'inventory'], ['skills', 'skills'], ['map', 'map'], ['journal', 'journal']];
+      for (const [a, tab] of map) if (input.uiPressed(a as any)) { if (this.ui.menuTab === tab) this.closeMenu(); else this.ui.openMenu(tab); }
+      if (input.uiPressed('menu')) this.closeMenu();
+    } else if (this.mode === 'shop') {
+      if (input.uiPressed('menu') || input.uiPressed('interact')) { this.interact.closeShop(); }
+    } else if (this.mode === 'dialogue') {
+      this.interact.dialogueKeys();
+    }
+
+    const paused = this.mode === 'menu' || this.mode === 'shop' || this.mode === 'reader';
+    const controls = this.mode === 'play' && !this.player.dead;
+
+    if (!paused) {
+      // ---------- time & weather
+      const st = this.state;
+      st.playTime += dt;
+      const prevDay = st.dayTime;
+      st.dayTime = (st.dayTime + dt / DAY_SECONDS) % 1;
+      if (st.dayTime < prevDay) st.day++;
+      st.weatherT -= dt;
+      if (st.weatherT <= 0) {
+        const nw = nextWeather(st.weather, this.rng);
+        if (nw !== st.weather && (nw === 'rain' || nw === 'storm' || nw === 'fog')) this.ui.notify(`날씨가 바뀐다 — ${WEATHER_NAMES[nw]}`, '', 3);
+        st.weather = nw;
+        st.weatherT = WEATHER_INTERVAL * (0.7 + this.rng.next() * 0.8);
+      }
+      const we = weatherEffects(st.weather);
+      const k = 1 - Math.exp(-dt * 0.25);
+      this.weatherFx.rain += (we.rain - this.weatherFx.rain) * k;
+      this.weatherFx.fog += (we.fog - this.weatherFx.fog) * k;
+      this.weatherFx.wind += (we.wind - this.weatherFx.wind) * k;
+
+      // ---------- player
+      if (controls) {
+        if (input.mouseDX || input.mouseDY) this.cam.rotate(input.mouseDX, input.mouseDY);
+        if (input.touchLook.x || input.touchLook.y) this.cam.rotate(input.touchLook.x, input.touchLook.y);
+        if (input.wheel) this.cam.zoom(input.wheel);
+        if (input.wasPressed('potion')) this.quickPotion();
+        for (let i = 0; i < 4; i++) if (input.wasPressed((`spell${i + 1}`) as any)) this.combat.castSlot(i);
+        if (input.wasPressed('switchWeapon')) this.combat.switchWeapon();
+        if (input.wasPressed('interact')) this.interact.activate();
+        if (input.wasPressed('track')) questApi.cycleTrack(this);
+      }
+      this.player.update(dt, input, this.cam, controls);
+      this.updateVitals(dt);
+
+      // ---------- world simulation
+      this.updateSpawns(dt);
+      for (const e of this.enemies) updateAI(this, e, dt);
+      this.cleanupEnemies(dt);
+      this.combat.update(dt);
+      this.fire.update(dt);
+      this.pickups.update(dt);
+      for (const n of this.npcs) {
+        const d = n.pos.distanceTo(this.player.pos);
+        if (d < 120) { n.root.visible = true; n.update(dt, this.player.pos, this.sky.night); } else n.root.visible = false;
+      }
+      this.interact.update(dt);
+      this.updateDiscovery();
+      questApi.update(this, dt);
+      this.autosaveT += dt;
+      if (this.autosaveT > 120 && this.mode === 'play' && this.inCombat <= 0) { this.autosaveT = 0; this.save(); }
+    }
+
+    // ---------- visuals
+    const ppos = this.player.pos;
+    this.cam.update(realDt, ppos, this.player.aiming);
+    this.sky.overcast = THREE.MathUtils.clamp(this.weatherFx.rain * 1.1 + (this.state.weather === 'cloudy' ? 0.45 : 0), 0, 1);
+    this.sky.extraFog = this.weatherFx.fog * 0.004 + regionFog(ppos.x, ppos.z);
+    this.sky.update(this.state.dayTime, ppos, t, (e) => (this.engine.renderer.toneMappingExposure = e));
+    // a faint warm 'lantern' around the wanderer keeps night readable without flattening the dark
+    this.lantern.position.set(ppos.x, ppos.y + 2.4, ppos.z);
+    this.lantern.intensity = THREE.MathUtils.smoothstep(this.sky.night, 0.3, 0.9) * 7;
+    this.engine.scene.environmentIntensity = 0.03 + (1 - this.sky.night) * 0.3;
+    this.water.update(t, this.sky.sunDir, this.sky.sun.color, this.sky.horizonColor, this.sky.night, this.weatherFx.rain);
+    const camPos = this.engine.camera.position;
+    this.veg.update(t, camPos, this.weatherFx.wind);
+    this.grass.update(t, ppos, ppos, this.weatherFx.wind);
+    const ffZone = Math.max(regionMasks(ppos.x, ppos.z).bog, 0.5 * (1 - regionMasks(ppos.x, ppos.z).snow));
+    this.fx.update(realDt, t, camPos, this.weatherFx.rain, this.sky.night, ffZone);
+    this.updateFires(realDt);
+    for (const b of this.settle.windmillBlades) b.rotation.z += realDt * (0.4 + this.weatherFx.wind * 0.8);
+    // window glow at night
+    this.interact.updateVisuals(realDt, t);
+    // damage vignette
+    const lowHp = 1 - this.state.hp / this.maxHp;
+    const gu = this.engine.grade.uniforms as any;
+    gu.uDamage.value += ((lowHp > 0.6 ? (lowHp - 0.6) * 1.6 : 0) + this.combat.hurtFlash - gu.uDamage.value) * Math.min(1, realDt * 6);
+    this.combat.hurtFlash = Math.max(0, this.combat.hurtFlash - realDt * 2);
+
+    // ---------- audio
+    this.updateAudio(realDt);
+    // ---------- HUD
+    if (this.mode !== 'ending' && this.mode !== 'dead') this.updateHud();
+    input.endFrame();
+  }
+
+  updateVitals(dt: number) {
+    const st = this.state;
+    if (this.player.dead) return;
+    const p = this.player;
+    // stamina
+    const using = p.sprinting || p.blocking || p.action === 'roll' || p.busy;
+    if (!using) st.sp = Math.min(this.maxSp, st.sp + STAMINA_REGEN * dt);
+    if (p.sprinting) {
+      st.sp -= staminaCost('sprint') * this.mods.sprintCostMult * dt;
+      this.gainXp('athletics', 0.9 * dt);
+    }
+    // mana
+    st.mp = Math.min(this.maxMp, st.mp + (MANA_REGEN * this.mods.manaRegenMult + (this.stats.manaRegen ?? 0)) * dt);
+    // out of combat hp regen
+    if (this.inCombat <= 0) st.hp = Math.min(this.maxHp, st.hp + 0.6 * dt);
+    this.inCombat -= dt;
+    for (const k of Object.keys(this.cooldowns)) this.cooldowns[k] = Math.max(0, this.cooldowns[k] - dt);
+    if (this.wardT > 0) this.wardT -= dt;
+    // hints
+    if (st.hp < this.maxHp * 0.45 && !this.hints.has('potion') && countOf(st.inventory, 'potion_hp') > 0) { this.hints.add('potion'); this.ui.notify('<b>Q</b> — 체력 물약 마시기', '', 5); }
+    if (p.crouching && !this.hints.has('sneak')) { this.hints.add('sneak'); this.ui.notify('웅크리면 들키기 어렵다. 밤과 비는 은신을 돕는다.', '', 5); }
+  }
+
+  // ---------- spawn management
+  updateSpawns(_dt: number) {
+    const night = this.isNight();
+    const p = this.player.pos;
+    for (const sp of SPAWNS) {
+      const d = Math.hypot(sp.x - p.x, sp.z - p.z);
+      let s = this.spawnState.get(sp.id);
+      if (!s) { s = { alive: [], deadAt: -1e9 }; this.spawnState.set(sp.id, s); }
+      s.alive = s.alive.filter((e) => this.enemies.includes(e));
+      const activeTime = sp.night === 'only' ? night : sp.night === 'never' ? !night : true;
+      if (d < 110 && s.alive.length === 0 && activeTime && d > 35) {
+        if (this.state.playTime - s.deadAt < sp.respawn) continue;
+        if (sp.tag === 'bandits' && this.flag('bandits_cleared')) continue;
+        const count = sp.mixed ? sp.mixed.length : sp.count;
+        for (let i = 0; i < count; i++) {
+          const a = (i / count) * Math.PI * 2 + Math.random();
+          const r = Math.random() * sp.radius;
+          const id = sp.mixed ? sp.mixed[i] : sp.enemy;
+          const e = this.spawnEnemy(id, sp.x + Math.cos(a) * r, sp.z + Math.sin(a) * r, sp.levelBonus ?? 0, sp.tag ?? sp.id);
+          s.alive.push(e);
+          (e as any).spawnId = sp.id;
+        }
+      } else if ((d > 170 || (!activeTime && sp.night === 'only' && d > 40)) && s.alive.length) {
+        // despawn if far and not engaged
+        for (const e of s.alive) if (e.state !== 'chase' && e.state !== 'attack') this.removeEnemy(e);
+        s.alive = s.alive.filter((e) => this.enemies.includes(e));
+      }
+    }
+  }
+
+  onEnemyKilled(e: Enemy) {
+    const sid = (e as any).spawnId as string | undefined;
+    if (sid) { const s = this.spawnState.get(sid); if (s) { s.alive = s.alive.filter((x) => x !== e); if (!s.alive.length) s.deadAt = this.state.playTime; } }
+  }
+
+  removeEnemy(e: Enemy) {
+    const i = this.enemies.indexOf(e);
+    if (i >= 0) this.enemies.splice(i, 1);
+    this.engine.scene.remove(e.root);
+    e.dispose();
+  }
+
+  cleanupEnemies(dt: number) {
+    for (const e of [...this.enemies]) {
+      if (e.state === 'dead') {
+        e.deadT += dt;
+        if (e.deadT > 12) this.removeEnemy(e);
+        else if (e.deadT > 9) e.root.position.y -= dt * 0.4;
+      }
+    }
+  }
+
+  updateDiscovery() {
+    const p = this.player.pos;
+    for (const l of LOCATIONS) {
+      if (!l.discoverable || this.state.discovered.includes(l.id)) continue;
+      const r = Math.min(l.radius, 60);
+      if (Math.hypot(l.x - p.x, l.z - p.z) < r) {
+        this.state.discovered.push(l.id);
+        this.ui.banner('새로운 장소 발견', l.name);
+        audio.play('discover');
+        this.gainXp('athletics', 6);
+        questApi.onDiscover(this, l.id);
+      }
+    }
+    for (const id of CAMPS) {
+      const l = LOC[id];
+      if (Math.hypot(l.x - p.x, l.z - p.z) < 6 && this.state.lastCamp !== id) { this.state.lastCamp = id; this.ui.notify(`쉼터: ${l.name}`, '', 2.5); }
+    }
+  }
+
+  updateFires(dt: number) {
+    for (const f of this.settle.fires) {
+      const d = Math.hypot(f.x - this.player.pos.x, f.z - this.player.pos.z);
+      if (d > 140) { if (f.light) f.light.visible = false; continue; }
+      if (f.light) {
+        f.light.visible = d < 90;
+        f.light.intensity = (5 + Math.sin(this.time * 13 + f.x) * 0.8 + Math.sin(this.time * 7.3) * 0.6) * f.scale * (0.6 + this.sky.night * 0.8);
+      }
+      if (Math.random() < dt * 60 * (d < 60 ? 1 : 0.3)) this.fx.fire(f.x, f.y, f.z, f.scale);
+    }
+  }
+
+  updateAudio(dt: number) {
+    const p = this.player.pos;
+    const region = regionAt(p.x, p.z);
+    let nearFire = 0;
+    for (const f of this.settle.fires) { const d = Math.hypot(f.x - p.x, f.z - p.z); if (d < 10) nearFire = Math.max(nearFire, 1 - d / 10); }
+    audio.updateAmbient({ dayTime: this.state.dayTime, rain: this.weatherFx.rain, wind: this.weatherFx.wind, region, nearFire }, dt);
+    let mood: any = 'explore_day';
+    if (this.mode === 'ending') mood = 'victory';
+    else if (this.bossTarget && this.bossTarget.alive && this.bossTarget.hostile) mood = 'boss';
+    else if (this.inCombat > 0) mood = 'combat';
+    else if (region === 'village') mood = this.isNight() ? 'explore_night' : 'village';
+    else mood = this.isNight() ? 'explore_night' : 'explore_day';
+    if (mood !== this.musicMood) { this.musicMood = mood; audio.setMusic(mood); }
+    audio.setMuffle(this.mode === 'menu' || this.mode === 'shop' ? 0.6 : this.player.dead ? 0.8 : Math.max(0, 0.6 - this.state.hp / this.maxHp) );
+  }
+
+  updateHud() {
+    const p = this.player.pos;
+    const reg = regionAt(p.x, p.z);
+    const regionName = ({ meadow: '발드렌 평원', village: '애쉬포드', forest: '늑대숲', bog: '잿빛 늪', snow: '서리봉', castle: '발드렌 왕성' } as Record<string, string>)[reg];
+    const enemies = this.enemies.filter((e) => e.alive && e.hostile && e.awareness > 0.3 && e.pos.distanceTo(p) < 50).map((e) => ({ x: e.pos.x, z: e.pos.z }));
+    let boss: { name: string; frac: number } | null = null;
+    const bt = this.bossTarget;
+    if (bt && bt.alive && bt.hostile && bt.pos.distanceTo(p) < 60) boss = { name: `${bt.def.name}${bt.def.title ? ' — ' + bt.def.title : ''}`, frac: bt.hp / bt.maxHp };
+    const qt = questApi.trackedText(this);
+    this.ui.updateHud({
+      camYaw: this.cam.yaw, px: p.x, pz: p.z, region: `${regionName} · ${WEATHER_NAMES[this.state.weather]}`, clock: `${this.state.day}일째 ${clockString(this.state.dayTime)}`,
+      questText: qt, questTarget: questApi.target(this), enemies, crouching: this.player.crouching, awareness: this.maxAwareness,
+      bow: this.player.weaponMode === 'bow' && (this.player.aiming || this.player.action === 'bow'), prompt: this.mode === 'play' ? this.interact.promptHtml : null,
+      boss, cooldowns: this.cooldowns, fps: this.engine.fps, weaponMode: this.player.weaponMode,
+    });
+    // world overlays
+    this.ui.beginOverlays();
+    const cam = this.engine.camera;
+    const v = new THREE.Vector3();
+    const W = window.innerWidth, H = window.innerHeight;
+    for (const e of this.enemies) {
+      if (!e.alive || e.isBoss) continue;
+      const d = e.pos.distanceTo(p);
+      if (d > 30) continue;
+      if (e.hp >= e.maxHp && e.awareness < 0.25 && !e.def.passive) continue;
+      if (e.def.passive && e.hp >= e.maxHp) continue;
+      v.set(e.pos.x, e.pos.y + e.height + 0.5, e.pos.z).project(cam);
+      if (v.z > 1) continue;
+      this.ui.hpBar((v.x * 0.5 + 0.5) * W, (-v.y * 0.5 + 0.5) * H, e.hp / e.maxHp, e.def.name, e.hostile ? e.awareness : 0, e.level);
+    }
+    for (const n of this.npcs) {
+      const d = n.pos.distanceTo(p);
+      if (d > 14 || !n.root.visible) continue;
+      v.set(n.pos.x, n.pos.y + n.rig.height + 0.45, n.pos.z).project(cam);
+      if (v.z > 1) continue;
+      this.ui.npcTag((v.x * 0.5 + 0.5) * W, (-v.y * 0.5 + 0.5) * H, n.def.name, n.def.role, questApi.npcHasNews(this, n.def.id));
+    }
+    this.ui.endOverlays();
+  }
+
+  // ===================================================================== title / story
+  updateTitle(dt: number, t: number) {
+    this.titleOrbit += dt * 0.025;
+    const c = LOC.ashford;
+    const r = 70;
+    const cx = c.x + Math.cos(this.titleOrbit) * r, cz = c.z + Math.sin(this.titleOrbit) * r;
+    const center = new THREE.Vector3(c.x, groundHeight(c.x, c.z), c.z);
+    this.engine.camera.position.set(cx, groundHeight(cx, cz) + 26, cz);
+    this.engine.camera.lookAt(center.x, center.y + 6, center.z);
+    this.sky.update(0.735, center, t, (e) => (this.engine.renderer.toneMappingExposure = e));
+    this.engine.scene.environmentIntensity = 0.03 + (1 - this.sky.night) * 0.3;
+    this.water.update(t, this.sky.sunDir, this.sky.sun.color, this.sky.horizonColor, this.sky.night, 0);
+    this.veg.update(t, this.engine.camera.position, 0.4);
+    this.grass.update(t, center, new THREE.Vector3(1e5, 0, 0), 0.4);
+    this.fx.update(dt, t, this.engine.camera.position, 0, this.sky.night, 0.5);
+    this.updateFires(dt);
+    for (const n of this.npcs) n.update(dt, new THREE.Vector3(1e5, 0, 0), this.sky.night);
+    for (const b of this.settle.windmillBlades) b.rotation.z += dt * 0.5;
+    this.interact.updateVisuals(dt, t);
+  }
+
+  // ===================================================================== death
+  onPlayerDeath() {
+    if (this.player.dead) return;
+    this.player.die();
+    this.state.stats.deaths++;
+    audio.play('death');
+    this.mode = 'dead';
+    this.input.exitLock();
+    const lost = Math.floor(this.state.inventory.gold * 0.1);
+    this.state.inventory.gold -= lost;
+    setTimeout(() => {
+      const el = this.ui.screen('death-screen', `<div class="dt">쓰러졌다</div><div class="ds">금화 ${lost}닢을 잃었다. 마지막 쉼터의 불빛이 너를 부른다.</div><div class="title-menu"><div class="tm interactive" id="respawn">다시 일어서기</div></div>`);
+      (el.querySelector('#respawn') as HTMLElement).onclick = () => { el.remove(); this.respawn(); };
+    }, 1600);
+  }
+
+  respawn() {
+    const camp = LOC[this.state.lastCamp] ?? LOC.camp_ashford;
+    this.player.revive();
+    this.player.placeAt(camp.x + 2, camp.z + 2);
+    this.recalcStats();
+    this.state.hp = this.maxHp; this.state.mp = this.maxMp; this.state.sp = this.maxSp;
+    for (const e of this.enemies) { e.awareness = 0; if (e.state === 'chase' || e.state === 'attack') { e.setState('return'); if (e.isBoss) e.hp = e.maxHp; } }
+    this.mode = 'play';
+    this.bossTarget = null;
+    this.input.requestLock();
+  }
+}
+
+function regionFog(x: number, z: number): number {
+  const m = regionMasks(x, z);
+  return m.bog * 0.0045 + m.snow * 0.0006 + m.forest * 0.0012;
+}
