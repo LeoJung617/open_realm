@@ -271,3 +271,21 @@ h3 { font-family: var(--title); font-weight: 600; color: var(--gold); letter-spa
 @keyframes noteOut { to { opacity: 0; transform: translateX(20px); } }
 @keyframes bannerIn { 0% { opacity: 0; transform: translate(-50%, 10px); } 12% { opacity: 1; transform: translate(-50%, 0); } 80% { opacity: 1; } 100% { opacity: 0; } }
 @keyframes fadeUp { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+.touch .tb.on { background: rgba(212,178,106,.35); border-color: var(--gold-hi); }
+
+/* touch mode on small landscape screens: keep the centre and the button corners clear */
+body.touch-mode .hotbar { display: none; }
+body.touch-mode .crosshair { display: none; }
+@media (max-height: 560px) {
+  body.touch-mode .bars { left: 50%; transform: translateX(-50%); bottom: 10px; width: 260px; }
+  body.touch-mode .notes { top: 64px; right: 50%; transform: translateX(50%); width: 46vw; align-items: center; }
+  body.touch-mode .notes > * { font-size: 12px; }
+  body.touch-mode .banner { top: 18%; }
+  body.touch-mode .banner .t2 { font-size: 28px; }
+  body.touch-mode .tracker { max-width: 34vw; }
+  body.touch-mode .tracker .qo { font-size: 13px; }
+  .touch .stick { left: 24px; bottom: 24px; width: 120px; height: 120px; }
+  .touch .tbtns { right: 18px; bottom: 16px; grid-template-columns: repeat(3, 54px); gap: 8px; }
+  .touch .tb { width: 54px; height: 54px; font-size: 19px; }
+  .touch .tmenu { top: auto; bottom: 200px; right: 18px; flex-direction: column; }
+}

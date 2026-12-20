@@ -305,6 +305,14 @@ export class Interactions {
     }
   }
 
+  /** Close any conversation without applying effects (e.g. the player died mid-dialogue). */
+  cancelDialogue() {
+    const dl = this.dlg;
+    this.g.ui.hideDialogue();
+    if (dl?.npc) dl.npc.talking = false;
+    this.dlg = null;
+  }
+
   dialogueKeys() {
     const inp = this.g.input;
     if (inp.uiPressed('menu')) {
@@ -318,6 +326,7 @@ export class Interactions {
     g.ui.hideDialogue();
     if (dl?.npc) dl.npc.talking = false;
     this.dlg = null;
+    g.input.endFrame(); // the number/Esc key that closed the dialogue must not also cast a spell or open the menu
     if (!toShop) { g.mode = 'play'; g.input.requestLock(); }
     
     if (dl?.pendingFight) this.startFight(dl.pendingFight);
@@ -328,6 +337,12 @@ export class Interactions {
     const e = g.enemies.find((x) => x.alive && x.def.id === enemyId);
     if (!e) return;
     e.hostile = true; e.ally = false;
+    if (e.def.id === 'hollowKing' && !(e as any).peaceScaled) {
+      (e as any).peaceScaled = true;
+      const peaceful = ['shard1_stealth', 'shard2_peace', 'malrec_ally'].filter((f) => g.flag(f)).length;
+      e.maxHp = Math.round(e.maxHp * (1 - 0.12 * peaceful)); e.hp = e.maxHp;
+      if (peaceful) g.ui.notify(`피 흘리지 않고 얻은 조각 ${peaceful}개 — 공허왕의 힘이 약해졌다`, 'quest', 5);
+    }
     e.awareness = 1;
     e.setState('chase');
     g.bossTarget = e;
@@ -442,6 +457,7 @@ export class Interactions {
     const handler = (i: number) => {
       g.ui.hideDialogue();
       window.removeEventListener('keydown', keys);
+      g.input.endFrame();
       if (i === 3) { g.mode = 'play'; g.input.requestLock(); return; }
       const target = i === 1 ? 0.8 : i === 2 ? 0.27 : null;
       this.rest(target);

@@ -240,6 +240,7 @@ export class Game {
     this.state = s;
     this.ui.bind(this.state, this.settings, this.uiActions());
     this.resetWorld();
+    this.spawnOpeningWolves(); // saved mid-opening: the attack resumes (no-op once opening_done)
     this.recalcStats();
     this.player.placeAt(s.player.x, s.player.z);
     this.player.facing = s.player.facing;
@@ -266,6 +267,11 @@ export class Game {
       if (b.id === 'boss_king') { e.state = 'parley'; e.hostile = false; }
       if (b.id === 'boss_wolf') e.home.set(b.x, groundHeight(b.x, b.z), b.z);
     }
+    // Malrec sworn to the player comes back as an ally after a reload
+    if (this.flag('malrec_ally') && !this.state.defeated.includes('boss_knight')) {
+      const m = this.spawnEnemy('malrec', this.state.player.x + 2.5, this.state.player.z + 2, 0, 'boss_knight');
+      m.ally = true; m.hostile = false; m.setState('wander');
+    }
     // shards on altars
     for (const n of [1, 2, 3] as const) {
       if (this.shardObjs[n]) { this.engine.scene.remove(this.shardObjs[n]!); delete this.shardObjs[n]; }
@@ -280,10 +286,6 @@ export class Game {
     e.tag = tag;
     if (def.boss) {
       e.root.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
-      if (id === 'hollowKing') {
-        const peaceful = ['shard1_stealth', 'shard2_peace', 'malrec_ally'].filter((f) => this.flag(f)).length;
-        e.maxHp = Math.round(e.maxHp * (1 - 0.12 * peaceful)); e.hp = e.maxHp;
-      }
     }
     this.enemies.push(e);
     this.engine.scene.add(e.root);
@@ -747,6 +749,7 @@ export class Game {
   // ===================================================================== death
   onPlayerDeath() {
     if (this.player.dead) return;
+    this.interact.cancelDialogue();
     this.player.die();
     this.state.stats.deaths++;
     audio.play('death');

@@ -157,7 +157,11 @@ export class Combat {
     if (!e.lootDropped) {
       e.lootDropped = true;
       const items = rollLoot(g.rng, e.def.lootTable, e.level);
-      g.pickups.drop(e.pos.x, e.pos.z, items, e.def.boss ? 'boss' : 'normal');
+      if (e.def.boss) {
+        let gold = 0;
+        for (const it of items) { if (it.baseId === 'gold') gold += it.stack ?? 1; else g.giveItem(it); }
+        if (gold) g.giveGold(gold);
+      } else g.pickups.drop(e.pos.x, e.pos.z, items, 'normal');
     }
     g.onEnemyKilled(e);
     questApi.onKill(g, e);

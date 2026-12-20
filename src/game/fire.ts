@@ -100,7 +100,7 @@ export class FireSystem {
     }
     for (; li < this.lights.length; li++) this.lights[li].intensity = 0;
     // damage player standing in fire
-    if (this.burningAt(p.x, p.z) && !g.player.dead) {
+    if (this.burningAt(p.x, p.z) && !g.player.dead && g.mode === 'play') {
       g.state.hp -= FIRE_DPS * dt;
       g.combat.hurtFlash = Math.min(1, g.combat.hurtFlash + dt);
       if (g.state.hp <= 0) { g.state.hp = 0; g.onPlayerDeath(); }

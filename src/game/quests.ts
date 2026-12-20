@@ -27,7 +27,10 @@ export const questApi = {
       if (after !== before) { g.ui.notify(`임무 갱신: <b>${QUESTS.main.title}</b>`, 'quest', 5); audio.play('questUpdate'); }
     }
   },
-  onFlag(g: Game, _f: string) { questApi.sync(g); },
+  onFlag(g: Game, f: string) {
+    questApi.sync(g);
+    if (f === 'shard3' && g.state.quests.quests.letter?.status === 'active') completeQuest(g.state.quests as any, 'letter');
+  },
   onItem(g: Game, _baseId: string) { /* count-based objectives update automatically */ },
   onDiscover(g: Game, id: string) {
     if (id === 'castle_gate' && shardCount(g.state.flags) < 3 && !g.flag('saw_barrier')) { g.setFlag('saw_barrier'); g.ui.notify('보랏빛 결계가 성문을 막고 있다. 왕관 조각이 필요하다.', 'quest', 6); }

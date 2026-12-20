@@ -68,6 +68,8 @@ await page.waitForTimeout(2000);
 const after = await g(() => ({ mode: window.__game.mode, x: Math.round(window.__game.player.pos.x), z: Math.round(window.__game.player.pos.z), gold: window.__game.state.inventory.gold }));
 check('continue restores position and gold', after.mode === 'play' && Math.abs(after.x - before.x) <= 1 && Math.abs(after.z - before.z) <= 1 && after.gold === before.gold, JSON.stringify({ before, after }));
 await page.screenshot({ path: 'shots/e2e-5-continue.png' });
+const resumed = await g(() => window.__game.flag('opening_done') || window.__game.enemies.some((e) => e.tag === 'opening' && e.alive));
+check('saved mid-opening: the attack resumes on continue', resumed);
 
 check('no console errors', errors.length === 0, errors.slice(0, 5).join(' | '));
 await browser.close();

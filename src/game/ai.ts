@@ -26,9 +26,9 @@ export function updateAI(g: Game, e: Enemy, dt: number) {
     e.hp -= e.burnDps * dt;
     if (Math.random() < dt * 25) g.fx.fire(e.pos.x, e.pos.y + e.height * 0.4, e.pos.z, 0.6);
     if (g.weatherFx.rain > 0.5) e.burning = 0;
-    if (e.hp <= 0) { g.combat.killEnemy(e, 'destruction', false); return; }
+    if (e.hp <= 0) { if (e.ally) e.hp = 1; else { g.combat.killEnemy(e, 'destruction', false); return; } }
   }
-  if (e.bleed > 0) { e.bleed -= dt; e.hp -= 3 * dt; if (Math.random() < dt * 6) g.fx.blood(e.pos.x, e.pos.y + e.height * 0.5, e.pos.z, 2); if (e.hp <= 0) { g.combat.killEnemy(e, 'blade', false); return; } }
+  if (e.bleed > 0) { e.bleed -= dt; e.hp -= 3 * dt; if (Math.random() < dt * 6) g.fx.blood(e.pos.x, e.pos.y + e.height * 0.5, e.pos.z, 2); if (e.hp <= 0) { if (e.ally) e.hp = 1; else { g.combat.killEnemy(e, 'blade', false); return; } } }
   if (e.slowed > 0) e.slowed -= dt;
   if (e.frozen > 0) { e.frozen -= dt; if (Math.random() < dt * 10) g.fx.trail(e.pos.x, e.pos.y + e.height * Math.random(), e.pos.z, 0xbfefff, 0.25); }
   if (g.fire.burningAt(e.pos.x, e.pos.z) && e.burning <= 0) { e.burning = 3; e.burnDps = 6; }
