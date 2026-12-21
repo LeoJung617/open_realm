@@ -6,7 +6,8 @@ title: Open Realm PROGRESS
 
 ## Current status
 - 완료: R-01~R-07, R-09, R-10 완성 기준 통과(증거는 아래 Verification). R-11 설계 초안(DESIGN.md). 독립 리뷰 1회(버그 9건 → 모두 수정·재검증).
-- 사람 확인 대기: R-08 오디오 톤(귀로 들어봐야 함), 1-3-9 원칙·PLAN 0~2의 (inferred) 항목, R-11 가격·판매안.
+- R-13 비주얼 고도화: 자동 확인 가능한 기준 (1)~(7) 통과(증거는 Verification). (8) 전체 인상은 사람 확인 대기.
+- 사람 확인 대기: R-08 오디오 톤(귀로 들어봐야 함), R-13 전체 인상, 1-3-9 원칙·PLAN 0~2의 (inferred) 항목, R-11 가격·판매안.
 - 남음: 밸런스(사람이 처음부터 엔딩까지 플레이해 시간·난이도 측정), 간헐적 테스트 로드 실패 원인(Lessons 참고).
 - 시연: `npm run dev` → http://localhost:5173 (또는 `npm run build && npm run preview`).
 
@@ -24,6 +25,7 @@ title: Open Realm PROGRESS
 | R-09 | 2026-12-21 | done | 3/3 | | |
 | R-10 | 2026-12-21 | done | 1/1 | | |
 | R-11 | 2026-12-21 | human check | 1/1 | | |
+| R-13 | 2026-12-21 | human check | 6/6 | | |
 
 ## Tasks
 ### R-01
@@ -66,6 +68,13 @@ title: Open Realm PROGRESS
 - [x] T-28 터치 조작 (12-21)
 ### R-11
 - [x] T-29 수익화·출시 설계서 (12-21) — 초안, 사람 확인 필요
+### R-13
+- [x] T-30 공유 표면 셰이더(18종 재질: 석재·회반죽·나무·껍질·천·가죽·금속·피부·털·잎·기와·초가·바위·흙·머리카락·뼈) + 매끈한 형태 헬퍼(creased·roundedBox·lathe·sweep·blob) + 갤러리 샘플판 (12-21)
+- [x] T-31 캐릭터 고도화: 매끈한 몸·얼굴(눈·눈꺼풀·눈썹·코·입)·머리카락/수염·옷 겹·판금 갑옷·무기 (서브에이전트 A, humanoid.ts) (12-21)
+- [x] T-32 몬스터 고도화: 늑대(털 껍질 7겹)·공허 늑대·어미 늑대·사슴·멧돼지·트롤 (서브에이전트 B, creatures.ts) (12-21)
+- [x] T-33 자연·건물 고도화: 잎 덩어리 나무·바위·풀숲, 석재/목조/지붕 건물·성·소품 (서브에이전트 C, nature.ts·structures.ts) (12-21)
+- [x] T-34 렌더링: 높이 안개·태양 산란, 구름, 지형 셰이더, 풀, 물, 그림자, SSAO, 그레이딩, MSAA (리드) (12-21)
+- [x] T-35 품질 단계·성능(1080p 118~198fps)·셰이더 컴파일 시간·통합 검증·독립 리뷰 (리드) (12-21)
 
 ## Next / blocked
 - 사용자 확인 대기: 1-3-9 원칙, PLAN 0~2의 (inferred) 항목, R-08 소리 톤, R-11 가격·판매안.
@@ -80,8 +89,16 @@ title: Open Realm PROGRESS
 | 2026-12-21 | 한국어 UI 우선, 문자열은 데이터로 분리 | 영어 우선 | 시연 대상이 한국어 사용자 |
 | 2026-12-21 | 병렬 작업: 모델·순수 로직/콘텐츠·오디오를 서브에이전트 3개에 폴더 단위로 분리, 리드가 엔진·세계·게임 결합·UI | 혼자 순차 작업 | 무인 시간 안에 범위를 끝내기 위해; 폴더 경계로 충돌 방지 |
 | 2026-12-21 | 브라우저 검증은 `vite preview`(빌드본)로 | dev 서버 | dev 서버는 다른 작업자의 파일 수정마다 HMR 새로고침이 일어나 테스트가 중간에 끊김 |
+| 2026-12-21 | 비주얼 고도화는 '스타일라이즈드 하이파이': 이미지 텍스처 대신 정점 속성(surf)+휴지 자세 좌표로 그리는 절차적 표면 셰이더 | 외부 텍스처/PBR 자산, 캔버스 텍스처+UV | '모든 자산은 코드로' 규칙 유지, UV 없이 모든 기존 모델에 즉시 적용, 스키닝 메시에서도 무늬가 미끄러지지 않음 |
+| 2026-12-21 | R-13 병렬화: 캐릭터·몬스터·자연/건물을 서브에이전트 3개에 파일 단위로 분리(공유 셰이더·헬퍼·렌더링은 리드) | 혼자 순차 | 범위가 커서; 공개 API 불변 조건으로 게임 코드 충돌 방지 |
+| 2026-12-21 | 점광원은 고정 개수 풀(`LightPool`, 6개)로: 모닥불·조각·마법탄이 매 프레임 요청, 카메라에 가까운 순으로 배정 | 광원 추가/숨김 | three.js는 광원 개수를 셰이더에 컴파일 → 개수가 바뀔 때마다 모든 재질 재컴파일(표면 셰이더 1개당 ~1 s, 마을에서 20 s 멈춤 관찰) |
+| 2026-12-21 | 표면 노이즈를 해시 8회 → 256² 격자 텍스처(코드 생성) 4회 texelFetch로 | 해시 노이즈 유지 | Windows(ANGLE/D3D) 셰이더 컴파일이 프로그램당 2.9 s → 1.0 s; 모든 분기에 인라인되므로 코드 크기가 곧 컴파일 시간 |
+| 2026-12-21 | SSAO는 깊이만으로(법선은 이웃 깊이에서 복원) 반해상도 + 깊이 인식 블러, 고품질에서만 | 법선 패스 추가, 라이브러리 SAOPass | 두 번째 지오메트리 패스 없이 접촉 그림자; 장면 패스가 자체 MSAA 타깃을 가져 후처리 타깃은 MSAA 불필요 |
 
 ## Lessons
+- 2026-12-21 R-13: 큰 절차적 셰이더는 Windows Chrome(ANGLE→D3D 컴파일러)에서 프로그램당 수 초가 걸린다. ① 광원 개수·렌더 타깃(캔버스 vs HDR 타깃)이 바뀌면 같은 재질도 새 프로그램이 된다 → 광원은 고정 풀, 예열(compile)은 실제 타깃을 묶고 ② 노이즈 함수 호출은 모든 분기에 인라인되므로 텍스처 조회로 코드를 줄이고 ③ `renderer.info.programs`의 cacheKey로 변종 수를 세어 확인한다.
+- 2026-12-21 R-13: `git worktree remove --force`는 작업 트리 안의 접합점(junction)을 따라가 원본 node_modules 일부를 지웠다 → 임시 작업 트리에 node_modules를 링크하지 말 것(복구: 서버 종료 후 `npm ci`).
+- 2026-12-21 R-13: 여러 에이전트가 동시에 GPU 브라우저를 돌리면 측정 스크립트의 페이지가 'Target crashed'로 죽을 수 있다 → 성능 측정은 다른 브라우저 작업이 없을 때만.
 - 2026-12-21 setup: claude CLI가 PATH에 없음(VSCode 확장) → `~/.vscode/extensions/anthropic.claude-code-*/resources/native-binary` 를 PATH에 추가하면 agent_toolkit 설치기가 동작.
 - 2026-12-21 build: 환경광(PMREM)을 고정 세기로 두면 밤이 낮처럼 밝아진다 → 낮 비율로 세기 조절.
 - 2026-12-21 build: `npm run check`의 vitest가 5번 중 2번 "Cannot read properties of undefined (reading 'config')"로 전 스위트 로드 실패. 둘 다 소스 수정 직후(dev 서버 HMR·의존성 최적화가 같은 순간에 돎)였고, 수정 없이 재실행하면 매번 통과(`npx vitest run` 3회, `npm run check` 2회 연속 통과). 원인 미확정 — 관찰 계속. 실패한 check는 build를 건너뛰므로 브라우저 검증 전 빌드본이 최신인지 확인할 것.
@@ -100,12 +117,13 @@ title: Open Realm PROGRESS
 | R-07 | matches | `scripts/systems.mjs` "fire ignites and spreads 389 cells", "rain puts the fire out 389→0", "undead rise at night 2 skeletons"; `tests/fire.test.ts`, `tests/stealth*` | self-review + independent (게임 결합 코드 리뷰, 9건 수정) | 2026-12-21 |
 | R-08 | 사람 확인 필요 | 오디오 에이전트: 55개 효과음·8개 분위기 브라우저 재생 오류 없음, 피크 레벨 측정. `audio-test.html`에서 청취 필요 | human (대기) | 2026-12-21 |
 | R-10 | matches | `scripts/touch.mjs` 4/4(915×412 터치 에뮬레이션): 터치 버튼 표시, 스틱 이동 8 m, 공격 버튼 휘두르기 | self-review | 2026-12-21 |
+| R-13 | matches (1)~(7); (8) 사람 확인 | (1) 갤러리 `surfaces`·`surfaces2` 샘플판(18종) (2) `shots/gallery-heads.png`·`gallery-chars.png`·`gallery-knight.png` (3) `shots/gallery-bst-*.png`·`gallery-creatures.png` (4) `shots/gallery-trees*.png`·`gallery-house.png`·`gallery-castle.png`·`scene-forest.png` (5) 게임 스크린샷(마을·숲·늪·서리봉·밤, look.mjs) (6) `BASE=http://localhost:4173/ node scripts/perf.mjs high` 1080p: 마을 126 / 숲 124 / 늪 197 / 서리봉 153 / 왕성 169 / 마을 밤 120 fps, 최대 프레임 58 ms (7) `npm run check`(vitest 145 passed, build, secret-scan 0, audit 0) · e2e 9/9 · flow 16/16 · systems 11/11 · touch 4/4, 콘솔 오류 0. 부가: 타이틀까지 22.9 s → 4.4 s(변경 전 2.3 s), 지역 첫 진입 멈춤 20 s → ≤0.25 s | self-review + independent (렌더링·광원 리뷰: 버그 없음, 시각 문제 3건 중 2건 수정 — AO 안개 후광·역광 1프레임 지연. 메뉴 중 마법탄 빛 꺼짐은 영향 작아 보류) | 2026-12-21 |
 | R-09 | matches | `scripts/e2e.mjs` 9/9(오프닝 중 저장 후 이어하기 포함): 타이틀→새 게임→이동→저장→새로고침→이어하기 위치·금화 유지; `scripts/systems.mjs` "settings change graphics quality"; `tests/save*`(손상 데이터 거부) | self-review + independent (게임 결합 코드 리뷰, 9건 수정) | 2026-12-21 |
 
 ## Security check
 | # | Criterion (pass/fail) | Result | Evidence link | Date |
 | --- | --- | --- | --- | --- |
-| S1 | No secrets or personal data in the repository, deliverables or logs | pass | `npm run security` → "secret-scan: 111 files clean" | 2026-12-21 |
+| S1 | No secrets or personal data in the repository, deliverables or logs | pass | `npm run security` → "secret-scan: 119 files clean" (R-13 이후 재실행) | 2026-12-21 |
 | S2 | New dependencies exist, are maintained, no known vulnerabilities | pass | `npm audit --audit-level=high --omit=dev` → "found 0 vulnerabilities"; 런타임 의존성 three·@fontsource 2종뿐 | 2026-12-21 |
 | S3 | External input validated (저장 데이터 불러오기 검증) | pass | `src/logic/save.ts` parseSave 깊은 검증·예외 없음 + 테스트; 대화·이름 텍스트는 esc() 처리 | 2026-12-21 |
 | S4 | Agent permission combinations | pass | `.claude/settings.json` deny(비밀 파일 읽기)·ask(push·배포); 외부 전송 없음 | 2026-12-21 |

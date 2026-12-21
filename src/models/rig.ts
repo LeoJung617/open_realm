@@ -33,7 +33,7 @@ export class RigBuilder {
   /** Adds a part in `bone` local space. */
   add(bone: THREE.Bone, geo: THREE.BufferGeometry, color: THREE.ColorRepresentation, o: PartOpts = {}): this {
     if (o.bumpy) jitterVerts(geo, o.bumpy, o.seed ?? 1);
-    const g = colored(geo, color, o.jitter ?? 0.05, o.group ?? 1);
+    const g = colored(geo, color, o.jitter ?? 0.05, o.group ?? 1, o.surf ?? 'plain');
     xform(g, o);
     if (o.faceColor) recolorFaces(g, color, o.faceColor);
     return this.addColored(bone, g, o.mat ?? matStandard);

@@ -1,6 +1,8 @@
 // Geometry helpers shared by the procedural model modules.
 import * as THREE from 'three';
-import { colored, matStandard, mergeColored } from './materials';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { colored, matStandard, mergeColored, type SurfaceKind } from './materials';
 
 export type V3 = [number, number, number];
 
@@ -221,6 +223,8 @@ export interface PartOpts extends XForm {
   seed?: number;
   /** per-face color override applied after transform */
   faceColor?: FaceColorFn;
+  /** procedural surface detail drawn by the shared shader (default 'plain') */
+  surf?: SurfaceKind;
 }
 
 /** Collects colored parts and merges them into one mesh per material. */
@@ -244,7 +248,7 @@ export class ModelBuilder {
 
   add(geo: THREE.BufferGeometry, color: THREE.ColorRepresentation, o: PartOpts = {}): this {
     if (o.bumpy) jitterVerts(geo, o.bumpy, o.seed ?? 1);
-    const g = colored(geo, color, o.jitter ?? 0.06, o.group ?? 1);
+    const g = colored(geo, color, o.jitter ?? 0.06, o.group ?? 1, o.surf ?? 'plain');
     xform(g, o);
     if (this.frame) g.applyMatrix4(this.frame);
     if (o.faceColor) recolorFaces(g, color, o.faceColor);
@@ -346,4 +350,222 @@ export function flipWinding<T extends THREE.BufferGeometry>(g: T): T {
 /** Matrix from position + Y rotation (handy for ModelBuilder.within). */
 export function placeY(x: number, y: number, z: number, rotY = 0): THREE.Matrix4 {
   return new THREE.Matrix4().makeRotationY(rotY).setPosition(x, y, z);
+}
+
+// ------------------------------------------------------------------ smooth-shape helpers
+// Shared by every model module: smooth organic shapes with hard edges only where intended.
+
+/** Smooth value noise in [0,1] (deterministic, seedable). */
+export function noise3(x: number, y: number, z: number, seed = 0): number {
+  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
+  const xf = x - xi, yf = y - yi, zf = z - zi;
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf), w = zf * zf * (3 - 2 * zf);
+  const h = (a: number, b: number, c: number) => hash(xi + a, yi + b, zi + c, seed);
+  const l = (a: number, b: number, t: number) => a + (b - a) * t;
+  return l(
+    l(l(h(0, 0, 0), h(1, 0, 0), u), l(h(0, 1, 0), h(1, 1, 0), u), v),
+    l(l(h(0, 0, 1), h(1, 0, 1), u), l(h(0, 1, 1), h(1, 1, 1), u), v),
+    w,
+  );
+}
+
+/** Fractal noise in [0,1]. */
+export function fbm3(x: number, y: number, z: number, seed = 0, octaves = 3): number {
+  let a = 0.5, s = 0, n = 0;
+  for (let i = 0; i < octaves; i++) {
+    s += a * noise3(x, y, z, seed + i * 101);
+    n += a;
+    x = x * 2.03 + 17.1; y = y * 2.03 + 5.3; z = z * 2.03 + 9.7;
+    a *= 0.5;
+  }
+  return s / n;
+}
+
+/**
+ * Normals smoothed across edges whose faces differ by less than `angle` (radians), hard
+ * edges elsewhere (area-weighted, 0.1 mm weld tolerance). Returns a non-indexed geometry.
+ */
+export function creased(geo: THREE.BufferGeometry, angle = Math.PI / 4): THREE.BufferGeometry {
+  const g = geo.index ? geo.toNonIndexed() : geo;
+  if (g !== geo) geo.dispose();
+  const pos = g.attributes.position as THREE.BufferAttribute;
+  const faces = pos.count / 3;
+  const fn = new Float32Array(faces * 3);
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  const e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
+  const map = new Map<string, number[]>();
+  const key = (i: number) => `${Math.round(pos.getX(i) * 1e4)},${Math.round(pos.getY(i) * 1e4)},${Math.round(pos.getZ(i) * 1e4)}`;
+  const keys: string[] = new Array(pos.count);
+  for (let f = 0; f < faces; f++) {
+    a.fromBufferAttribute(pos, f * 3);
+    b.fromBufferAttribute(pos, f * 3 + 1);
+    c.fromBufferAttribute(pos, f * 3 + 2);
+    e1.subVectors(c, b).cross(e2.subVectors(a, b)); // area-weighted
+    fn[f * 3] = e1.x; fn[f * 3 + 1] = e1.y; fn[f * 3 + 2] = e1.z;
+    for (let k = 0; k < 3; k++) {
+      const kk = key(f * 3 + k);
+      keys[f * 3 + k] = kk;
+      let list = map.get(kk);
+      if (!list) map.set(kk, (list = []));
+      list.push(f);
+    }
+  }
+  const cosA = Math.cos(angle);
+  const out = new Float32Array(pos.count * 3);
+  const nf = new THREE.Vector3(), no = new THREE.Vector3(), acc = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    const f = Math.floor(i / 3);
+    nf.set(fn[f * 3], fn[f * 3 + 1], fn[f * 3 + 2]);
+    const lf = nf.length() || 1;
+    acc.set(0, 0, 0);
+    for (const o of map.get(keys[i])!) {
+      no.set(fn[o * 3], fn[o * 3 + 1], fn[o * 3 + 2]);
+      const lo = no.length() || 1;
+      if (nf.dot(no) / (lf * lo) >= cosA) acc.add(no);
+    }
+    if (acc.lengthSq() < 1e-20) acc.copy(nf);
+    acc.normalize();
+    out[i * 3] = acc.x; out[i * 3 + 1] = acc.y; out[i * 3 + 2] = acc.z;
+  }
+  g.setAttribute('normal', new THREE.BufferAttribute(out, 3));
+  return g;
+}
+
+/** Box with rounded edges (smooth normals). */
+export function roundedBox(w: number, h: number, d: number, radius = 0.05, segments = 2): THREE.BufferGeometry {
+  const r = Math.min(radius, w / 2 - 1e-4, h / 2 - 1e-4, d / 2 - 1e-4);
+  return new RoundedBoxGeometry(w, h, d, segments, Math.max(1e-4, r));
+}
+
+/** Surface of revolution around +y from [radius, y] pairs (smooth normals). */
+export function lathe(profile: [number, number][], segments = 16, phiStart = 0, phiLength = Math.PI * 2): THREE.BufferGeometry {
+  const pts = profile.map(([r, y]) => new THREE.Vector2(Math.max(0, r), y));
+  return new THREE.LatheGeometry(pts, segments, phiStart, phiLength);
+}
+
+/**
+ * Tube swept along a polyline with per-point radius (smooth normals, parallel-transport frames).
+ * radius: one number, one per point, or a function of t in [0,1]. `flat` squashes the cross
+ * section ([sx, sy] in the frame) for blades, ears, tails or planks. Ends are capped.
+ */
+export function sweep(
+  path: V3[],
+  radius: number | number[] | ((t: number) => number),
+  radial = 8,
+  opts: { flat?: [number, number]; caps?: boolean; twist?: number } = {},
+): THREE.BufferGeometry {
+  const n = path.length;
+  if (n < 2) throw new Error('sweep: need 2+ points');
+  const P = path.map((p) => new THREE.Vector3(p[0], p[1], p[2]));
+  const len: number[] = [0];
+  for (let i = 1; i < n; i++) len.push(len[i - 1] + P[i].distanceTo(P[i - 1]));
+  const total = len[n - 1] || 1;
+  const rad = (i: number) => typeof radius === 'number' ? radius : Array.isArray(radius) ? radius[Math.min(i, radius.length - 1)] : radius(len[i] / total);
+  const T: THREE.Vector3[] = P.map((_, i) => {
+    const a = P[Math.max(0, i - 1)], b = P[Math.min(n - 1, i + 1)];
+    return new THREE.Vector3().subVectors(b, a).normalize();
+  });
+  // initial normal: any vector not parallel to T0
+  const up = Math.abs(T[0].y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+  const N: THREE.Vector3[] = [new THREE.Vector3().crossVectors(T[0], up).normalize()];
+  for (let i = 1; i < n; i++) {
+    const axis = new THREE.Vector3().crossVectors(T[i - 1], T[i]);
+    const nn = N[i - 1].clone();
+    const s = axis.length();
+    if (s > 1e-6) nn.applyAxisAngle(axis.normalize(), Math.asin(Math.min(1, s)) * (T[i - 1].dot(T[i]) < 0 ? -1 : 1));
+    N.push(nn.sub(T[i].clone().multiplyScalar(nn.dot(T[i]))).normalize());
+  }
+  const [fx, fy] = opts.flat ?? [1, 1];
+  const twist = opts.twist ?? 0;
+  const verts: number[] = [];
+  const idx: number[] = [];
+  const B = new THREE.Vector3(), v = new THREE.Vector3();
+  for (let i = 0; i < n; i++) {
+    B.crossVectors(T[i], N[i]);
+    const r = rad(i);
+    const tw = twist * (len[i] / total);
+    for (let j = 0; j < radial; j++) {
+      const ang = (j / radial) * Math.PI * 2 + tw;
+      v.copy(P[i]).addScaledVector(N[i], Math.cos(ang) * r * fx).addScaledVector(B, Math.sin(ang) * r * fy);
+      verts.push(v.x, v.y, v.z);
+    }
+  }
+  for (let i = 0; i < n - 1; i++) {
+    for (let j = 0; j < radial; j++) {
+      const a = i * radial + j, b = i * radial + ((j + 1) % radial);
+      const c = a + radial, d = b + radial;
+      idx.push(a, c, b, b, c, d);
+    }
+  }
+  if (opts.caps ?? true) {
+    const c0 = verts.length / 3;
+    verts.push(P[0].x, P[0].y, P[0].z);
+    const c1 = c0 + 1;
+    verts.push(P[n - 1].x, P[n - 1].y, P[n - 1].z);
+    for (let j = 0; j < radial; j++) {
+      const j1 = (j + 1) % radial;
+      idx.push(c0, j1, j);
+      idx.push(c1, (n - 1) * radial + j, (n - 1) * radial + j1);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+/**
+ * Organic blob: subdivided icosphere displaced by smooth noise, scaled per axis, smooth
+ * normals. Good for rocks, canopies, muscles, boulders, hair masses.
+ */
+export function blob(
+  radius: number,
+  opts: { detail?: number; amp?: number; freq?: number; seed?: number; scale?: V3; flatBottom?: number } = {},
+): THREE.BufferGeometry {
+  const detail = opts.detail ?? 2;
+  let g: THREE.BufferGeometry = new THREE.IcosahedronGeometry(radius, detail);
+  g.deleteAttribute('normal');
+  g.deleteAttribute('uv');
+  g = mergeVertices(g, 1e-5);
+  const pos = g.attributes.position as THREE.BufferAttribute;
+  const amp = opts.amp ?? 0.15, freq = opts.freq ?? 1.6, seed = opts.seed ?? 1;
+  const [sx, sy, sz] = opts.scale ?? [1, 1, 1];
+  const v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    const d = v.clone().normalize();
+    const nse = fbm3(d.x * freq + seed, d.y * freq, d.z * freq, seed) * 2 - 1;
+    v.multiplyScalar(1 + nse * amp);
+    v.set(v.x * sx, v.y * sy, v.z * sz);
+    if (opts.flatBottom !== undefined && v.y < opts.flatBottom) v.y = opts.flatBottom + (v.y - opts.flatBottom) * 0.15;
+    pos.setXYZ(i, v.x, v.y, v.z);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+/** Displaces an (indexed, for smooth results) geometry along its normals by smooth noise. */
+export function noiseDisplace<T extends THREE.BufferGeometry>(g: T, amp: number, freq: number, seed = 1): T {
+  if (!g.attributes.normal) g.computeVertexNormals();
+  const pos = g.attributes.position as THREE.BufferAttribute;
+  const nor = g.attributes.normal as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const d = (fbm3(x * freq, y * freq, z * freq, seed) * 2 - 1) * amp;
+    pos.setXYZ(i, x + nor.getX(i) * d, y + nor.getY(i) * d, z + nor.getZ(i) * d);
+  }
+  pos.needsUpdate = true;
+  g.computeVertexNormals();
+  return g;
+}
+
+/** Welds coincident vertices (positions only) so computeVertexNormals gives smooth normals. */
+export function welded(geo: THREE.BufferGeometry, tolerance = 1e-4): THREE.BufferGeometry {
+  const g = geo.clone();
+  for (const n of Object.keys(g.attributes)) if (n !== 'position') g.deleteAttribute(n);
+  const m = mergeVertices(g, tolerance);
+  m.computeVertexNormals();
+  geo.dispose();
+  return m;
 }

@@ -376,10 +376,7 @@ export class Combat {
     if (kind === 'arrow' || kind === 'enemyArrow') { mesh = new THREE.Mesh(arrowGeo, arrowMat); }
     else {
       const col = kind === 'firebolt' ? 0xff7a2a : kind === 'darkBolt' ? 0xa050ff : 0x7aff6a;
-      const m = new THREE.Mesh(orbGeo, matEmissive(col, 3));
-      const l = new THREE.PointLight(col, 4, 8, 2);
-      m.add(l);
-      mesh = m;
+      mesh = new THREE.Mesh(orbGeo, matEmissive(col, 3)); // its light comes from the shared pool (update)
     }
     mesh.position.copy(pos);
     g.engine.scene.add(mesh);
@@ -408,6 +405,7 @@ export class Combat {
       if (p.kind.includes('rrow')) p.mesh.lookAt(p.pos.clone().add(p.vel));
       else {
         const col = p.kind === 'firebolt' ? 0xff8a3a : p.kind === 'darkBolt' ? 0x9a4dff : 0x8aff6a;
+        g.lightPool.request(p.pos.x, p.pos.y, p.pos.z, p.kind === 'firebolt' ? 0xff7a2a : p.kind === 'darkBolt' ? 0xa050ff : 0x7aff6a, 4, 8, 2);
         g.fx.trail(p.pos.x, p.pos.y, p.pos.z, col, 0.45);
         if (Math.random() < 0.5) g.fx.trail(p.pos.x, p.pos.y, p.pos.z, 0xffe0a0, 0.15);
       }

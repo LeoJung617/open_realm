@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { ATMOS } from './atmosphere';
+
+const UP = new THREE.Vector3(0, 1, 0);
 
 /** Sky dome, sun/moon lights, stars, fog — all driven by dayTime (0=midnight, 0.5=noon). */
 export class SkySystem {
@@ -10,6 +13,10 @@ export class SkySystem {
   moon: THREE.Mesh;
   fog: THREE.FogExp2;
   sunDir = new THREE.Vector3();
+  /** direction to the light that casts shadows (sun by day, moon by night) */
+  lightDir = new THREE.Vector3(0, 1, 0);
+  private shadowExtent = 70;
+  private shadowSize = 2048;
   /** 0..1, how dark it is (1 = full night) */
   night = 0;
   sunHeight = 0;
@@ -18,6 +25,11 @@ export class SkySystem {
   overcast = 0;
   private skyU: any;
   private tmpC = new THREE.Color();
+  private tmpC2 = new THREE.Color();
+  private tmpC3 = new THREE.Color();
+  private tmpV = new THREE.Vector3();
+  private tmpV2 = new THREE.Vector3();
+  private snapped = new THREE.Vector3();
   private horizon = new THREE.Color();
 
   constructor(scene: THREE.Scene) {
@@ -30,6 +42,8 @@ export class SkySystem {
       uOvercast: { value: 0 },
       uTime: { value: 0 },
       uGolden: { value: 0 },
+      uScatter: { value: new THREE.Color(0, 0, 0) },
+      uFogAmt: { value: 0 },
     };
     const skyMat = new THREE.ShaderMaterial({
       uniforms: this.skyU,
@@ -38,6 +52,7 @@ export class SkySystem {
       fragmentShader: `
         uniform vec3 uTop; uniform vec3 uHorizon; uniform vec3 uSunDir; uniform vec3 uSunColor;
         uniform float uNight; uniform float uOvercast; uniform float uTime; uniform float uGolden;
+        uniform vec3 uScatter; uniform float uFogAmt;
         varying vec3 vDir;
         float h(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
         float n(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
@@ -53,20 +68,37 @@ export class SkySystem {
           // sun glow and disc
           float sd = max(dot(d, normalize(uSunDir)), 0.0);
           float sunVis = smoothstep(-0.15, 0.05, uSunDir.y);
-          col += uSunColor * pow(sd, 6.0) * 0.35 * sunVis * (1.0 - uOvercast*0.7);
+          // same in-scatter the fog uses, so far terrain melts into the sky at the horizon
+          col += uScatter * pow(sd, 6.0) * mix(1.0, 0.45, t);
           col += uSunColor * pow(sd, 64.0) * 0.6 * sunVis;
           col = mix(col, uSunColor * 1.6, smoothstep(0.9993, 0.9997, sd) * sunVis * (1.0 - uOvercast));
           // clouds on a dome projection
           if (y > 0.0) {
-            vec2 cp = d.xz / (y + 0.12) * 1.3 + vec2(uTime * 0.006, uTime * 0.002);
-            float c = fbm(cp);
+            vec2 wind = vec2(uTime * 0.006, uTime * 0.002);
+            vec2 cp = d.xz / (y + 0.12) * 1.3;
+            float c = fbm(cp + wind);
             float cover = mix(0.56, 0.32, uOvercast);
-            float cl = smoothstep(cover, cover + 0.25, c) * smoothstep(0.0, 0.15, y);
-            vec3 cloudLit = mix(vec3(1.0, 0.98, 0.95), uSunColor * 1.1, uGolden * 0.7);
-            vec3 cloudCol = mix(cloudLit, uHorizon * 0.9, 0.35 + uOvercast * 0.4);
+            float dens = smoothstep(cover, cover + 0.22, c);
+            // self-shadowing: brighter where the cloud thins out toward the sun, darker bellies
+            vec2 sunStep = normalize(uSunDir.xz + vec2(1e-4)) * 0.09;
+            float c2 = fbm(cp + wind + sunStep);
+            float lit = clamp((c - c2) * 5.0 + 0.55, 0.0, 1.0);
+            float rim = smoothstep(cover, cover + 0.06, c) * (1.0 - smoothstep(cover + 0.06, cover + 0.24, c));
+            vec3 sunLit = mix(vec3(1.0, 0.98, 0.95), uSunColor * 1.15, uGolden * 0.8);
+            vec3 belly = mix(uHorizon * 0.74, vec3(0.52, 0.58, 0.7), 0.35);
+            vec3 cloudCol = mix(belly, sunLit, lit);
+            cloudCol += uSunColor * pow(sd, 8.0) * rim * 1.3 * sunVis; // silver lining near the sun
+            cloudCol = mix(cloudCol, uHorizon * 0.95, uOvercast * 0.45);
             cloudCol = mix(cloudCol, vec3(0.06, 0.08, 0.13), uNight * 0.92);
-            col = mix(col, cloudCol, cl * 0.85);
+            float fadeH = smoothstep(0.0, 0.15, y);
+            col = mix(col, cloudCol, dens * 0.9 * fadeH);
+            // thin high cirrus streaks
+            float ci = fbm(vec2(cp.x * 0.35, cp.y * 1.6) * 1.5 + wind * 2.0 + 13.0);
+            float cir = smoothstep(0.56, 0.82, ci) * 0.28 * (1.0 - uNight * 0.85) * fadeH * (1.0 - uOvercast);
+            col = mix(col, sunLit, cir * (1.0 - dens));
           }
+          // thick fog (bog, weather) swallows the lower sky too, so fogged hills never look brighter than the sky
+          col = mix(col, uHorizon + uScatter * pow(sd, 6.0), uFogAmt * (1.0 - smoothstep(-0.05, 0.8, y)));
           gl_FragColor = vec4(col, 1.0);
         }`,
     });
@@ -79,8 +111,8 @@ export class SkySystem {
     this.sun.shadow.mapSize.set(2048, 2048);
     const sc = this.sun.shadow.camera as THREE.OrthographicCamera;
     sc.left = -70; sc.right = 70; sc.top = 70; sc.bottom = -70; sc.near = 1; sc.far = 400;
-    this.sun.shadow.bias = -0.0006;
-    this.sun.shadow.normalBias = 0.6;
+    this.sun.shadow.bias = -0.0004;
+    this.sun.shadow.normalBias = 0.06;
     scene.add(this.sun, this.sun.target, this.hemi, this.ambient);
 
     // stars
@@ -147,8 +179,17 @@ export class SkySystem {
     if (moonDir.y < 0.25) moonDir.y = 0.25;
     moonDir.normalize();
     const lightDir = day > 0.02 ? this.sunDir : moonDir;
-    this.sun.position.copy(center).addScaledVector(lightDir, 180);
-    this.sun.target.position.copy(center);
+    this.lightDir.copy(lightDir);
+    // snap the shadow camera to whole texels so shadows don't shimmer while moving
+    const right = this.tmpV.crossVectors(UP, lightDir).normalize();
+    const up = this.tmpV2.crossVectors(lightDir, right);
+    const texel = (2 * this.shadowExtent) / this.shadowSize;
+    const cr = Math.round(center.dot(right) / texel) * texel;
+    const cu = Math.round(center.dot(up) / texel) * texel;
+    const cf = center.dot(lightDir);
+    this.snapped.copy(right).multiplyScalar(cr).addScaledVector(up, cu).addScaledVector(lightDir, cf);
+    this.sun.position.copy(this.snapped).addScaledVector(lightDir, 180);
+    this.sun.target.position.copy(this.snapped);
     const sunCol = this.tmpC.set('#fff1dd').lerp(new THREE.Color('#ff9a52'), golden);
     const moonCol = new THREE.Color('#8ea6ff');
     this.sun.color.copy(sunCol).lerp(moonCol, this.night);
@@ -169,6 +210,14 @@ export class SkySystem {
     this.fog.color.copy(this.horizon);
     this.skyU.uHorizon.value.copy(this.horizon);
     this.fog.density = this.fogBase * (1 + this.night * 0.35) + this.extraFog;
+    // atmosphere in-scatter: warm glow toward a low sun, faint cool glow toward the moon
+    ATMOS.sunDir.x = lightDir.x; ATMOS.sunDir.y = lightDir.y; ATMOS.sunDir.z = lightDir.z;
+    const scat = this.tmpC2.copy(sunCol).multiplyScalar((0.32 + golden * 0.5) * day * (1 - this.overcast * 0.75));
+    scat.lerp(this.tmpC3.set('#3a4a78'), this.night * 0.6);
+    scat.multiplyScalar(1 - this.night * 0.6);
+    ATMOS.sunColor.r = scat.r; ATMOS.sunColor.g = scat.g; ATMOS.sunColor.b = scat.b;
+    this.skyU.uScatter.value.copy(scat);
+    this.skyU.uFogAmt.value = THREE.MathUtils.clamp(this.extraFog / 0.0045, 0, 1) * 0.92;
 
     // stars and moon
     (this.stars.material as THREE.ShaderMaterial).uniforms.uOpacity.value = this.night * (1 - this.overcast);
@@ -183,4 +232,21 @@ export class SkySystem {
   }
 
   get horizonColor() { return this.horizon; }
+  get zenithColor(): THREE.Color { return this.skyU.uTop.value; }
+
+  /** Shadow map resolution and coverage per quality level. */
+  setShadowQuality(q: 'low' | 'medium' | 'high') {
+    const size = q === 'high' ? 4096 : 2048;
+    const ext = q === 'high' ? 80 : 60;
+    this.shadowExtent = ext;
+    const sc = this.sun.shadow.camera as THREE.OrthographicCamera;
+    sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext;
+    sc.updateProjectionMatrix();
+    if (size !== this.shadowSize) {
+      this.shadowSize = size;
+      this.sun.shadow.mapSize.set(size, size);
+      this.sun.shadow.map?.dispose();
+      this.sun.shadow.map = null;
+    }
+  }
 }

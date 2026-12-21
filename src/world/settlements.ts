@@ -4,7 +4,8 @@ import { groundHeight, LOC } from '../logic/world';
 import { addBox, addCircle, type BoxCol } from '../game/collision';
 import { hash2 } from './util';
 
-export interface FireSpot { x: number; y: number; z: number; light?: THREE.PointLight; scale: number }
+/** lit: the fire asks the shared light pool for a light when the player is near (see LightPool). */
+export interface FireSpot { x: number; y: number; z: number; lit: boolean; scale: number }
 export interface ChestSpot { id: string; x: number; z: number; y: number; lid?: THREE.Object3D; object: THREE.Object3D; table: string; level: number }
 
 export interface Settlements {
@@ -43,14 +44,7 @@ export function buildSettlements(): Settlements {
     b.object.updateMatrixWorld(true);
     const p = new THREE.Vector3();
     a.getWorldPosition(p);
-    const f: FireSpot = { x: p.x, y: p.y, z: p.z, scale };
-    if (light) {
-      const l = new THREE.PointLight(0xff8a3a, 6 * scale, 14 * scale, 1.6);
-      l.position.copy(p).y += 0.6;
-      group.add(l);
-      f.light = l;
-    }
-    fires.push(f);
+    fires.push({ x: p.x, y: p.y, z: p.z, scale, lit: light });
   };
   const chest = (id: string, x: number, z: number, rot: number, table: string, level: number) => {
     const b = S.createChest() as Built;

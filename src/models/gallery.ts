@@ -7,8 +7,8 @@ import { createNatureGeometries } from './nature';
 import { createHumanoid, type HumanAction, type HumanAnim, type HumanoidOptions, type HumanoidRig, type WeaponKind } from './humanoid';
 import { createBoar, createDeer, createTroll, createWolf, type BeastAction, type BeastRig } from './creatures';
 import * as S from './structures';
-import { colored, matStandard } from './materials';
-import { countTris, rng, shadeFaces } from './util';
+import { colored, matMetal, matStandard, type SurfaceKind } from './materials';
+import { blob, countTris, rng, roundedBox, shadeFaces } from './util';
 
 const params = new URLSearchParams(location.search);
 const view = params.get('view') ?? 'overview';
@@ -231,6 +231,35 @@ chars.forEach((c, i) => {
   rigs.push({ rig, offset: i * 1.37, script: c.script ?? CYCLE });
 });
 
+// game looks lineup (z = 10): enemies and NPCs exactly as the game builds them
+{
+  const looks: [string, HumanoidOptions, WeaponKind, boolean?, number?][] = [
+    ['bandit', { tunic: 0x4a3a2a, pants: 0x2e2a24, hairStyle: 'hood', helmet: 'hood', armor: 'leather', cape: null, skin: 0xc8956c, beard: true, bulk: 1.1 }, 'axe'],
+    ['archer', { tunic: 0x3a4a2a, pants: 0x2e2a24, helmet: 'hood', armor: 'leather', cape: null, skin: 0xd1a07a }, 'bow'],
+    ['skel', { skeleton: true, glowEyes: 0x6ad0ff }, 'sword', true, 0x4a3a2a],
+    ['witch', { robe: true, tunic: 0x2f3a24, helmet: 'hood', hairStyle: 'long', hair: 0x8a8a7a, skin: 0x9aa58a, glowEyes: 0x7aff6a }, 'staff'],
+    ['knight', { armor: 'plate', helmet: 'helm', cape: 0x241a30, tunic: 0x2a2a34, glowEyes: 0xa060ff, bulk: 1.2 }, 'greatsword'],
+    ['king', { armor: 'plate', helmet: 'crown', cape: 0x3a1050, tunic: 0x1a1020, glowEyes: 0xb070ff, skin: 0x8a8090, bulk: 1.3, beard: true, hair: 0xbababa }, 'greatsword'],
+    ['elda', { robe: true, tunic: 0x5a3e5e, hair: 0xcfcfcf, hairStyle: 'long', skin: 0xd8b08c, cape: 0x3a2a40 }, 'staff'],
+    ['bron', { tunic: 0x5a4030, pants: 0x2a241e, hair: 0x1a1210, beard: true, bulk: 1.35, skin: 0xb98060, armor: 'leather' }, 'axe'],
+    ['mira', { tunic: 0x3e5a3a, pants: 0x3a3226, hair: 0x7a3a1a, hairStyle: 'long', skin: 0xe0b896, cape: 0x2a3a24 }, 'none'],
+    ['tomlin', { tunic: 0x7a5a3a, pants: 0x3a2e22, hair: 0x5a4030, beard: true, bulk: 1.25, skin: 0xd4a07a }, 'none'],
+    ['hagen', { armor: 'plate', helmet: 'helm', tunic: 0x6a1a1a, cape: 0x6a1a1a, skin: 0xc49070, beard: true }, 'sword'],
+    ['pip', { tunic: 0x6a7a3a, pants: 0x4a3a2a, hair: 0xc89a4a, skin: 0xe8c4a0, scale: 0.62 }, 'none'],
+    ['odd', { tunic: 0x7a6a4a, pants: 0x4a3e2e, helmet: 'hood', skin: 0xc8956c }, 'none'],
+    ['lin', { tunic: 0x8a7a6a, robe: true, hair: 0x2a1a10, hairStyle: 'long', skin: 0xd8b08c }, 'none'],
+    ['guard', { armor: 'leather', helmet: 'helm', tunic: 0x6a1a1a, skin: 0xc8956c }, 'sword'],
+    ['player', { skin: 0xd9a77e, hair: 0x3b2618, hairStyle: 'short', tunic: 0x6b4a2e, pants: 0x3a3226, boots: 0x2a1d14, belt: 0x4a3018, cape: 0x6e1f1f, armor: 'leather', helmet: 'none', beard: true }, 'sword'],
+  ];
+  looks.forEach(([name, o, w, sh, st], i) => {
+    const rig = createHumanoid(o);
+    rig.setWeapon(w);
+    if (sh) rig.setShield(true, st);
+    add(rig.root, -16 + i * 1.6, 10, 0, name);
+    rigs.push({ rig, offset: i * 0.77, script: [{ action: 'idle', dur: 4 }, { action: 'idle', dur: 2, speed: 1.4 }] });
+  });
+}
+
 // API smoke test: weapon swap, recolor, tip query, dispose
 {
   const t0 = performance.now();
@@ -305,6 +334,66 @@ beastDefs.forEach(([f, x, z], i) => {
   beasts.push({ rig, offset: i * 0.9 });
 });
 
+// creature studio (built only for its views): /gallery.html?view=bst-<kind>-<side|q|front|face|row>
+// a row of frozen poses facing +x at z=12: idle, trot, gallop, bite, pounce, howl/roar, hit, dead
+let studioView: { pos: [number, number, number]; target: [number, number, number]; shadow: number } | null = null;
+{
+  const m = /^bst-(\w+)-(\w+)$/.exec(view);
+  const makers: Record<string, [() => BeastRig, number]> = {
+    wolf: [() => createWolf({ fur: 0x5b5148 }), 2.2],
+    hollow: [() => createWolf({ hollow: true, glowEyes: 0xa060ff }), 2.2],
+    mother: [() => createWolf({ fur: 0x8a8580, hollow: true, glowEyes: 0xff9a3a, scale: 1.9 }), 3.6],
+    deer: [() => createDeer(), 2.6],
+    boar: [() => createBoar(), 2.2],
+    troll: [() => createTroll(), 4],
+  };
+  const mk = m ? makers[m[1]] : undefined;
+  if (m && mk) {
+    type BA = Parameters<BeastRig['update']>[1];
+    const poses: BA[] = [
+      { speed: 0, action: 'idle', actionT: 0 }, { speed: 2.2, action: 'idle', actionT: 0 }, { speed: 9, action: 'idle', actionT: 0 },
+      { speed: 0, action: 'bite', actionT: 0.5 }, { speed: 0, action: m[1] === 'troll' ? 'slam' : 'pounce', actionT: m[1] === 'troll' ? 0.38 : 0.45 },
+      { speed: 0, action: m[1] === 'troll' ? 'roar' : 'howl', actionT: 0.5 }, { speed: 0, action: 'hit', actionT: 0.2 }, { speed: 0, action: 'dead', actionT: 1 },
+    ];
+    let h = 1, len = 1;
+    poses.forEach((p, i) => {
+      const rig = mk[0]();
+      add(rig.root, 40 + i * mk[1], 12, Math.PI / 2, i === 0 ? rig.root.name : undefined);
+      for (let k = 0; k < 90; k++) rig.update(1 / 60, p);
+      h = rig.height; len = rig.length;
+    });
+    const D = Math.max(h, len) * 1.25, cy = h * 0.5;
+    const cam = m[2];
+    studioView = cam === 'side' ? { pos: [40, cy + 0.1 * D, 12 + D * 1.4], target: [40, cy * 0.8, 12], shadow: 8 }
+      : cam === 'q' ? { pos: [40 + D, cy + 0.35 * D, 12 + D], target: [40, cy * 0.85, 12], shadow: 8 }
+      : cam === 'front' ? { pos: [40 + D * 1.3, cy + 0.2 * D, 12 + D * 0.35], target: [40, cy * 0.9, 12], shadow: 8 }
+      : cam === 'face' ? { pos: [40 + len * 0.95, h * 0.85, 12 + len * 0.55], target: [40 + len * 0.38, h * 0.78, 12], shadow: 6 }
+      : { pos: [40 + mk[1] * 3.5, h * 1.6, 12 + mk[1] * 5.2], target: [40 + mk[1] * 3.5, h * 0.4, 12], shadow: 20 };
+  }
+}
+
+// ------------------------------------------------------------- surface sample board
+{
+  const kinds: [SurfaceKind, number][] = [
+    ['plain', 0x9a8f80], ['masonry', 0x8d8579], ['stone', 0x9b968c], ['plaster', 0xd8cdb4], ['wood', 0x7a5634], ['bark', 0x5a4a3a],
+    ['cloth', 0x8a2f2a], ['leather', 0x6b4a2c], ['metal', 0xa8acb0], ['skin', 0xd9a587], ['fur', 0x7d7266], ['foliage', 0x4f7a32],
+    ['tile', 0x9a4b32], ['thatch', 0xb59a5c], ['rock', 0x8a857c], ['dirt', 0x6e5a40], ['hair', 0x4a3020], ['bone', 0xd8cfb8],
+  ];
+  kinds.forEach(([k, col], i) => {
+    const x = 62 + (i % 6) * 2.4, z = 4 + Math.floor(i / 6) * 3.2;
+    const mat = k === 'metal' ? matMetal : matStandard;
+    const sph = new THREE.Mesh(colored(blob(0.5, { detail: 4, amp: k === 'rock' ? 0.18 : 0.0, seed: i + 1 }), col, 0, 1, k), mat);
+    sph.position.set(x - 0.55, 0.55, z);
+    const box = new THREE.Mesh(colored(roundedBox(0.9, 1.1, 0.9, 0.06, 3), col, 0, 1, k), mat);
+    box.position.set(x + 0.55, 0.55, z - 0.2);
+    box.rotation.y = 0.5;
+    const slab = new THREE.Mesh(colored(roundedBox(1.9, 0.08, 1.0, 0.02, 1), col, 0, 1, k), mat);
+    slab.position.set(x, 0.9, z - 1.2);
+    slab.rotation.x = 0.75;
+    for (const m of [sph, box, slab]) { m.castShadow = m.receiveShadow = true; scene.add(m); }
+  });
+}
+
 // ------------------------------------------------------------- views
 const VIEWS: Record<string, { pos: [number, number, number]; target: [number, number, number]; shadow: number }> = {
   overview: { pos: [60, 48, 62], target: [0, 2, -22], shadow: 110 },
@@ -321,7 +410,24 @@ const VIEWS: Record<string, { pos: [number, number, number]; target: [number, nu
   creatures: { pos: [24.5, 4.2, 14.5], target: [24.5, 1.1, 0], shadow: 16 },
   wolf: { pos: [18.4, 1.5, 3.6], target: [18.3, 0.6, 0], shadow: 6 },
   nature: { pos: [-44, 9, 52], target: [-46, 2.5, 22], shadow: 50 },
+  surfaces: { pos: [68, 4.4, 17.5], target: [68, 0.5, 7.5], shadow: 14 },
+  surfaces2: { pos: [65, 1.6, 7.6], target: [65, 0.6, 3.6], shadow: 8 },
+  enemies: { pos: [-12, 1.7, 15.2], target: [-12, 1.05, 10], shadow: 10 },
+  npcs: { pos: [-3.2, 1.6, 15.2], target: [-3.2, 1.0, 10], shadow: 10 },
+  npcs2: { pos: [4.8, 1.5, 14.6], target: [4.8, 1.0, 10], shadow: 10 },
+  heads: { pos: [-14.4, 1.66, 11.6], target: [-14.4, 1.58, 10], shadow: 5 },
+  heads2: { pos: [-5.6, 1.66, 11.7], target: [-5.6, 1.56, 10], shadow: 5 },
+  knight: { pos: [-8.4, 1.5, 12.8], target: [-8.8, 1.1, 10], shadow: 6 },
+  backs: { pos: [-6, 1.8, 5.2], target: [-6, 1.0, 10], shadow: 10 },
+  trees: { pos: [-76, 6, 0], target: [-54, 4.5, 9], shadow: 30 },
+  trees2: { pos: [-76, 6, 14], target: [-54, 4, 20], shadow: 30 },
+  smallnature: { pos: [-62, 2.2, 47], target: [-55, 0.4, 36], shadow: 14 },
+  houseDoor: { pos: [-29, 2.6, -18], target: [-31, 1.8, -24], shadow: 12 },
+  smithy: { pos: [21, 5, -14], target: [21, 2, -26], shadow: 16 },
+  gateBack: { pos: [9, 6, -79], target: [0, 5, -62], shadow: 22 },
+  mill: { pos: [39, 6, -11], target: [39, 3.5, -27], shadow: 20 },
 };
+if (studioView) VIEWS[view] = studioView;
 const v = VIEWS[view] ?? VIEWS.overview;
 camera.position.set(...v.pos);
 controls.target.set(...v.target);

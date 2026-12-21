@@ -34,6 +34,8 @@ import { Pickups } from './pickups';
 import { saveGame, loadGame, hasSave, deleteSave } from './persistence';
 import { questApi } from './quests';
 import { queryNear } from './collision';
+import { setSurfaceDetail, updateSurfaceLighting } from '../models/materials';
+import { LightPool } from '../world/lightpool';
 
 export type Mode = 'loading' | 'title' | 'story' | 'play' | 'dialogue' | 'menu' | 'shop' | 'reader' | 'dead' | 'ending';
 
@@ -80,6 +82,9 @@ export class Game {
   slowMo = 1;
   private musicMood = '';
   lantern = new THREE.PointLight(0xffb070, 0, 16, 1.4);
+  lightPool!: LightPool;
+  private surfRad = new THREE.Color();
+  private surfRim = new THREE.Color();
 
   constructor() {
     const app = document.getElementById('app')!;
@@ -115,6 +120,7 @@ export class Game {
     this.player = new Player();
     scene.add(this.player.root);
     scene.add(this.lantern);
+    this.lightPool = new LightPool(scene, 6);
     for (const d of NPCS) { const n = new Npc(d); this.npcs.push(n); scene.add(n.root); }
     this.combat = new Combat(this);
     this.interact = new Interactions(this);
@@ -126,9 +132,22 @@ export class Game {
     this.applySettings();
     await progress(0.95, '불을 지피는 중');
     this.engine.onUpdate((dt, t) => this.update(dt, t));
-    // warm up shaders by rendering a frame
     this.player.placeAt(LOC.ashford.x, LOC.ashford.z + 60);
-    this.engine.renderer.compile(scene, this.engine.camera);
+    await this.warmShaders();
+  }
+
+  /**
+   * Compiles every shader the scene needs before it is first drawn, in parallel where the browser
+   * supports it. Programs depend on the render target (the scene is drawn into a linear HDR target,
+   * not the canvas), so the compile must run with that target bound or it builds unused variants.
+   */
+  warmShaders(): Promise<void> {
+    const r = this.engine.renderer;
+    const prev = r.getRenderTarget();
+    r.setRenderTarget(this.engine.sceneAO.sceneRT);
+    const done = r.compileAsync(this.engine.scene, this.engine.camera);
+    r.setRenderTarget(prev);
+    return done.then(() => undefined, () => undefined);
   }
 
   start() { this.engine.start(); }
@@ -232,6 +251,7 @@ export class Game {
     questApi.start(this, 'main');
     this.state.started = true;
     this.spawnOpeningWolves();
+    void this.warmShaders(); // the opening's creatures are new to the shader cache
   }
 
   continueGame(): boolean {
@@ -241,6 +261,7 @@ export class Game {
     this.ui.bind(this.state, this.settings, this.uiActions());
     this.resetWorld();
     this.spawnOpeningWolves(); // saved mid-opening: the attack resumes (no-op once opening_done)
+    void this.warmShaders();
     this.recalcStats();
     this.player.placeAt(s.player.x, s.player.z);
     this.player.facing = s.player.facing;
@@ -284,9 +305,13 @@ export class Game {
     const def = ENEMIES[id];
     const e = new Enemy(def, x, z, levelBonus);
     e.tag = tag;
-    if (def.boss) {
-      e.root.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
-    }
+    const shells = this.settings.quality !== 'low';
+    e.root.traverse((o) => {
+      if (!(o as THREE.Mesh).isMesh) return;
+      // fur shells are a see-through overlay: never in the shadow map, and off on low quality
+      if (o.name === 'fur-shells') { o.visible = shells; return; }
+      if (def.boss) o.castShadow = true;
+    });
     this.enemies.push(e);
     this.engine.scene.add(e.root);
     return e;
@@ -309,6 +334,9 @@ export class Game {
   applySettings() {
     const q = this.settings.quality;
     this.engine.setQuality(q);
+    this.sky.setShadowQuality(q);
+    setSurfaceDetail(q === 'low' ? 0 : 1);
+    for (const e of this.enemies) e.root.traverse((o) => { if (o.name === 'fur-shells') o.visible = q !== 'low'; });
     this.grass.setDensity(q === 'high' ? 1 : q === 'medium' ? 0.55 : 0);
     audio.setVolumes({ master: this.settings.master, music: this.settings.music, sfx: this.settings.sfx, ambient: this.settings.sfx });
     this.cam.sensitivity = 0.0024 * this.settings.sensitivity;
@@ -540,7 +568,8 @@ export class Game {
     this.lantern.position.set(ppos.x, ppos.y + 2.4, ppos.z);
     this.lantern.intensity = THREE.MathUtils.smoothstep(this.sky.night, 0.3, 0.9) * 7;
     this.engine.scene.environmentIntensity = 0.03 + (1 - this.sky.night) * 0.3;
-    this.water.update(t, this.sky.sunDir, this.sky.sun.color, this.sky.horizonColor, this.sky.night, this.weatherFx.rain);
+    this.updateSurfaceLights();
+    this.water.update(t, this.sky.sunDir, this.sky.sun.color, this.sky.horizonColor, this.sky.night, this.weatherFx.rain, this.sky.zenithColor);
     const camPos = this.engine.camera.position;
     this.veg.update(t, camPos, this.weatherFx.wind);
     this.grass.update(t, ppos, ppos, this.weatherFx.wind);
@@ -660,13 +689,20 @@ export class Game {
   updateFires(dt: number) {
     for (const f of this.settle.fires) {
       const d = Math.hypot(f.x - this.player.pos.x, f.z - this.player.pos.z);
-      if (d > 140) { if (f.light) f.light.visible = false; continue; }
-      if (f.light) {
-        f.light.visible = d < 90;
-        f.light.intensity = (5 + Math.sin(this.time * 13 + f.x) * 0.8 + Math.sin(this.time * 7.3) * 0.6) * f.scale * (0.6 + this.sky.night * 0.8);
+      if (d > 140) continue;
+      if (f.lit && d < 90) {
+        const flicker = (5 + Math.sin(this.time * 13 + f.x) * 0.8 + Math.sin(this.time * 7.3) * 0.6) * f.scale * (0.6 + this.sky.night * 0.8);
+        this.lightPool.request(f.x, f.y + 0.6, f.z, 0xff8a3a, flicker, 14 * f.scale);
       }
       if (Math.random() < dt * 60 * (d < 60 ? 1 : 0.3)) this.fx.fire(f.x, f.y, f.z, f.scale);
     }
+    // shard altars glow violet
+    for (const n of [1, 2, 3] as const) {
+      const o = this.shardObjs[n]; if (!o) continue;
+      this.lightPool.request(o.position.x, o.position.y + 1, o.position.z, 0xa266ff, 6, 9, 1.8);
+    }
+    // every light request of the frame (spell bolts were added by combat) gets its slot now
+    this.lightPool.flush(this.engine.camera.position);
   }
 
   updateAudio(dt: number) {
@@ -725,6 +761,13 @@ export class Game {
     this.ui.endOverlays();
   }
 
+  /** Procedural surfaces: rim light tinted by the sky, back-light translucency from the sun or moon. */
+  private updateSurfaceLights() {
+    this.surfRad.copy(this.sky.sun.color).multiplyScalar(this.sky.sun.intensity);
+    this.surfRim.copy(this.sky.hemi.color).multiplyScalar(0.35 + 0.65 * (1 - this.sky.night));
+    updateSurfaceLighting(this.engine.camera, this.sky.lightDir, this.surfRad, this.surfRim, 0.18 + 0.22 * (1 - this.sky.night));
+  }
+
   // ===================================================================== title / story
   updateTitle(dt: number, t: number) {
     this.titleOrbit += dt * 0.025;
@@ -736,7 +779,8 @@ export class Game {
     this.engine.camera.lookAt(center.x, center.y + 6, center.z);
     this.sky.update(0.735, center, t, (e) => (this.engine.renderer.toneMappingExposure = e));
     this.engine.scene.environmentIntensity = 0.03 + (1 - this.sky.night) * 0.3;
-    this.water.update(t, this.sky.sunDir, this.sky.sun.color, this.sky.horizonColor, this.sky.night, 0);
+    this.updateSurfaceLights();
+    this.water.update(t, this.sky.sunDir, this.sky.sun.color, this.sky.horizonColor, this.sky.night, 0, this.sky.zenithColor);
     this.veg.update(t, this.engine.camera.position, 0.4);
     this.grass.update(t, center, new THREE.Vector3(1e5, 0, 0), 0.4);
     this.fx.update(dt, t, this.engine.camera.position, 0, this.sky.night, 0.5);

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { createNatureGeometries } from '../models/nature';
-import { matStandard } from '../models/materials';
+import { applySurfaceShader } from '../models/materials';
 import { groundHeight, regionMasks, roadDistance, makeNoise2D, LOCATIONS, PLAYABLE_HALF, WORLD_HALF, slopeAt } from '../logic/world';
 import { hash2 } from './util';
 import { addCircle } from '../game/collision';
@@ -24,7 +24,8 @@ function blocked(x: number, z: number): boolean {
 }
 
 export function createTreeMaterial(): { mat: THREE.MeshStandardMaterial; uniforms: { uTime: { value: number }; uWind: { value: number } } } {
-  const mat = matStandard.clone();
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0 });
+  mat.name = 'or-vegetation';
   const uniforms = { uTime: { value: 0 }, uWind: { value: 1 } };
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uniforms);
@@ -55,6 +56,7 @@ export function createTreeMaterial(): { mat: THREE.MeshStandardMaterial; uniform
         float dith = fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453);
         if (nearA < dith) discard;`);
   };
+  applySurfaceShader(mat); // procedural bark/leaf detail on top of wind + dithering
   return { mat, uniforms };
 }
 

@@ -81,9 +81,6 @@ export class Interactions {
     const spot = this.g.settle.shardSpots[n];
     const s = S.createShard();
     s.object.position.set(spot.x, spot.y - 0.9, spot.z);
-    const light = new THREE.PointLight(0xa266ff, 6, 9, 1.8);
-    light.position.y = 1;
-    s.object.add(light);
     this.g.engine.scene.add(s.object);
     this.g.shardObjs[n] = s.object;
   }

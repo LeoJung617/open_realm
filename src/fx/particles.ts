@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-interface P { x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; max: number; size: number; size1: number; r: number; g: number; b: number; drag: number; grav: number; alive: boolean }
+interface P { x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; max: number; size: number; size1: number; r: number; g: number; b: number; drag: number; grav: number; alive: boolean; a: number }
 
 /** Pooled point-sprite particle system. One draw call per blending mode. */
 export class ParticleSystem {
@@ -10,7 +10,7 @@ export class ParticleSystem {
   private pos: Float32Array; private col: Float32Array; private siz: Float32Array; private alp: Float32Array;
   private next = 0;
   constructor(max: number, additive: boolean, soft = true) {
-    for (let i = 0; i < max; i++) this.ps.push({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 1, size: 1, size1: 1, r: 1, g: 1, b: 1, drag: 0, grav: 0, alive: false });
+    for (let i = 0; i < max; i++) this.ps.push({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 1, size: 1, size1: 1, r: 1, g: 1, b: 1, drag: 0, grav: 0, alive: false, a: 1 });
     this.geo = new THREE.BufferGeometry();
     this.pos = new Float32Array(max * 3); this.col = new Float32Array(max * 3); this.siz = new Float32Array(max); this.alp = new Float32Array(max);
     this.geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
@@ -32,7 +32,7 @@ export class ParticleSystem {
     this.points.renderOrder = 5;
   }
 
-  emit(o: { x: number; y: number; z: number; vx?: number; vy?: number; vz?: number; life: number; size: number; size1?: number; color: THREE.Color | number; drag?: number; grav?: number; spread?: number; vspread?: number }) {
+  emit(o: { x: number; y: number; z: number; vx?: number; vy?: number; vz?: number; life: number; size: number; size1?: number; color: THREE.Color | number; drag?: number; grav?: number; spread?: number; vspread?: number; alpha?: number }) {
     const p = this.ps[this.next];
     this.next = (this.next + 1) % this.ps.length;
     const s = o.spread ?? 0, vs = o.vspread ?? s;
@@ -40,7 +40,7 @@ export class ParticleSystem {
     p.vx = (o.vx ?? 0) + (Math.random() - 0.5) * s; p.vy = (o.vy ?? 0) + (Math.random() - 0.5) * vs; p.vz = (o.vz ?? 0) + (Math.random() - 0.5) * s;
     p.life = 0; p.max = o.life * (0.75 + Math.random() * 0.5); p.size = o.size; p.size1 = o.size1 ?? o.size * 0.2;
     const c = typeof o.color === 'number' ? tmpC.setHex(o.color) : o.color;
-    p.r = c.r; p.g = c.g; p.b = c.b; p.drag = o.drag ?? 0; p.grav = o.grav ?? 0; p.alive = true;
+    p.r = c.r; p.g = c.g; p.b = c.b; p.drag = o.drag ?? 0; p.grav = o.grav ?? 0; p.alive = true; p.a = o.alpha ?? 1;
   }
 
   update(dt: number) {
@@ -57,7 +57,7 @@ export class ParticleSystem {
       this.pos[i * 3] = p.x; this.pos[i * 3 + 1] = p.y; this.pos[i * 3 + 2] = p.z;
       this.col[i * 3] = p.r; this.col[i * 3 + 1] = p.g; this.col[i * 3 + 2] = p.b;
       this.siz[i] = p.size + (p.size1 - p.size) * t;
-      this.alp[i] = t < 0.1 ? t / 0.1 : 1 - (t - 0.1) / 0.9;
+      this.alp[i] = (t < 0.1 ? t / 0.1 : 1 - (t - 0.1) / 0.9) * p.a;
     }
     (this.geo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
     (this.geo.attributes.pcolor as THREE.BufferAttribute).needsUpdate = true;
@@ -116,7 +116,8 @@ export class FX {
   fire(x: number, y: number, z: number, intensity = 1) {
     if (Math.random() < 0.9 * intensity) this.glow.emit({ x: x + (Math.random() - 0.5) * 0.4, y, z: z + (Math.random() - 0.5) * 0.4, vy: 1.6, spread: 0.5, vspread: 0.6, life: 0.7, size: 0.55 * intensity, size1: 0.05, color: Math.random() < 0.5 ? 0xff7a1a : 0xffb547, drag: 1.5 });
     if (Math.random() < 0.15 * intensity) this.glow.emit({ x, y: y + 0.5, z, vy: 2.5, spread: 1.2, life: 1.6, size: 0.07, size1: 0.02, color: 0xffa040, drag: 0.5 });
-    if (Math.random() < 0.18 * intensity) this.smoke.emit({ x, y: y + 0.8, z, vy: 1.2, spread: 0.4, life: 2.6, size: 0.6, size1: 2.2, color: 0x2a2622, drag: 0.6 });
+    // pale wood smoke by day (reads against the sky), dim blue-grey at night (no glowing puffs)
+    if (Math.random() < 0.18 * intensity) this.smoke.emit({ x, y: y + 0.8, z, vy: 1.2, spread: 0.4, life: 2.8, size: 0.6, size1: 2.6, color: this.night > 0.5 ? 0x34363c : 0xa8a29a, drag: 0.6, alpha: 0.4 });
   }
   burst(x: number, y: number, z: number, color: number, n = 20, speed = 4, size = 0.25, life = 0.5, grav = 0) {
     for (let i = 0; i < n; i++) this.glow.emit({ x, y, z, spread: speed * 2, vspread: speed * 2, life, size, size1: 0.02, color, drag: 3, grav });
@@ -149,7 +150,9 @@ export class FX {
     this.glow.emit({ x: x + (Math.random() - 0.5) * 0.8, y: y + Math.random(), z: z + (Math.random() - 0.5) * 0.8, vy: 0.8, spread: 0.3, life: 1.2, size: 0.18, size1: 0.02, color: Math.random() < 0.5 ? 0x9a4dff : 0x4a1a8a, drag: 0.5 });
   }
 
+  private night = 0;
   update(dt: number, t: number, cam: THREE.Vector3, rain: number, night: number, fireflyZone: number) {
+    this.night = night;
     this.glow.update(dt); this.smoke.update(dt);
     // rain
     const rm = this.rain.material as THREE.LineBasicMaterial;
