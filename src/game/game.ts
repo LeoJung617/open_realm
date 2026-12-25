@@ -30,7 +30,7 @@ import { LOC, LOCATIONS, regionAt, groundHeight, CAMPS, regionMasks } from '../l
 import { createRng, type Rng } from '../logic/rng';
 import { gainSkillXp, spendAttr, SKILL_NAMES, type SkillId } from '../logic/progression';
 import { takePerk, perkMods, getPerk, type PerkMods } from '../logic/perks';
-import { aggregateStats, makeItem, generateItem, rollLoot, type Item, type Stats, RARITY_NAMES, itemValue } from '../logic/items';
+import { aggregateStats, makeItem, generateItem, rollLoot, type Item, type Stats, type Rarity, RARITY_NAMES, itemValue } from '../logic/items';
 import { addItem, equip, unequip, removeItem, equippedItems, findItem, countOf, isEquipped } from '../logic/inventory';
 import { weatherEffects, nextWeather, timeInfo, clockString, WEATHER_INTERVAL, WEATHER_NAMES } from '../logic/weather';
 import { staminaCost, STAMINA_REGEN, MANA_REGEN } from '../logic/combat';
@@ -338,28 +338,30 @@ export class Game {
     if (!def || this.state.relics.includes(id)) return false;
     this.state.relics.push(id);
     audio.play('relic');
-    const toast = (this.ui as unknown as { toastRelic?: (d: typeof def) => void }).toastRelic;
-    if (toast) toast.call(this.ui, def); else { this.ui.banner('유물 발견', def.name); this.ui.notify(`<b>${def.name}</b> — ${def.effectText}`, 'quest', 8); }
+    this.ui.toastRelic(def);
     this.gainSurvey(SURVEY_XP.relic);
     this.recalcStats();
     return true;
   }
 
   /** What clings to the wanderer and what the shrines gave, as small icons over the belt (built again only when the set changes). */
-  private buffList: { icon: string; label: string }[] = [];
+  private boonList: { icon: string; label: string; t?: number }[] = [];
   private buffKey = '';
   private boonBuffs() {
     const a = this.ail;
-    const key = this.state.boons.join(',') + '|' + (a.burn > 0 ? 'b' : '') + (a.chill > 0 ? 'c' : '') + (a.web > 0 ? 'w' : '');
+    const key = this.state.boons.join(',');
     if (key !== this.buffKey) {
       this.buffKey = key;
       const all = SHRINES.flatMap((sh) => sh.boons);
-      this.buffList = this.state.boons.map((id) => { const b = all.find((x) => x.id === id); return { icon: 'poi_shrine', label: b ? `${b.name} — ${b.desc}` : id }; });
-      if (a.burn > 0) this.buffList.push({ icon: 'fire', label: AIL_NAMES.burn });
-      if (a.chill > 0) this.buffList.push({ icon: 'frost', label: AIL_NAMES.chill });
-      if (a.web > 0) this.buffList.push({ icon: 'chain', label: AIL_NAMES.web });
+      this.boonList = this.state.boons.map((id) => { const b = all.find((x) => x.id === id); return { icon: 'poi_shrine', label: b ? `${b.name} — ${b.desc}` : id }; });
     }
-    return this.buffList;
+    if (a.burn <= 0 && a.chill <= 0 && a.web <= 0) return this.boonList;
+    // what clings to the wanderer, with the seconds it has left
+    const out = this.boonList.slice();
+    if (a.burn > 0) out.push({ icon: 'fire', label: AIL_NAMES.burn, t: a.burn });
+    if (a.chill > 0) out.push({ icon: 'frost', label: AIL_NAMES.chill, t: a.chill });
+    if (a.web > 0) out.push({ icon: 'chain', label: AIL_NAMES.web, t: a.web });
+    return out;
   }
 
   /** seconds left of what clings to the wanderer */
@@ -1045,19 +1047,17 @@ export class Game {
       this.ui.npcTag((v.x * 0.5 + 0.5) * W, (-v.y * 0.5 + 0.5) * H, n.def.name, n.def.role, questApi.npcHasNews(this, n.def.id));
     }
     // names over the loot lying near
-    const label = (this.ui as unknown as { lootLabel?: (x: number, y: number, name: string, rarity: string) => void }).lootLabel;
-    if (label) for (const l of this.pickups.labels()) {
+    for (const l of this.pickups.labels()) {
       v.set(l.x, l.y, l.z).project(cam);
       if (v.z > 1) continue;
-      label.call(this.ui, (v.x * 0.5 + 0.5) * W, (-v.y * 0.5 + 0.5) * H, l.name, l.rarity);
+      this.ui.lootLabel((v.x * 0.5 + 0.5) * W, (-v.y * 0.5 + 0.5) * H, l.name, l.rarity as Rarity);
     }
     // what the survey pulse has shown stays marked for a few seconds
-    const mark = (this.ui as unknown as { senseMarker?: (x: number, y: number, kind: string) => void }).senseMarker;
-    if (mark) for (const m of this.explore.liveMarks) {
+    for (const m of this.explore.liveMarks) {
       if (m.delay > 0) continue;
       v.set(m.x, m.y + 1.9, m.z).project(cam);
       if (v.z > 1) continue;
-      mark.call(this.ui, (v.x * 0.5 + 0.5) * W, (-v.y * 0.5 + 0.5) * H, m.kind);
+      this.ui.senseMarker((v.x * 0.5 + 0.5) * W, (-v.y * 0.5 + 0.5) * H, m.kind);
     }
     this.ui.endOverlays();
   }

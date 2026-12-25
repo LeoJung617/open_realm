@@ -419,15 +419,25 @@ export class MenuView {
   private jBestiary(page: HTMLElement) {
     const s = this.ui.state;
     const [list, det] = this.listDetail(page);
-    const seen = Object.entries(s.kills ?? {}).filter(([id, n]) => n > 0 && ENEMIES[id]).sort((a, b) => ENEMIES[a[0]].level - ENEMIES[b[0]].level);
-    if (!seen.some(([id]) => id === this.selBeast)) this.selBeast = seen[0]?.[0] ?? null;
-    for (const [id, n] of seen) {
-      const d = ENEMIES[id];
-      const e = h('div', 'jrow interactive' + (id === this.selBeast ? ' on' : ''), `${glyph(d.boss ? 'boss' : FACTION_GLYPH[d.faction] ?? 'enemy')}<div><div class="jt">${esc(d.name)}</div><div class="js">${UIS.killsN(n)}</div></div>`);
+    // every kind has a line; one that has never fallen to the wanderer is only "???"
+    const kills: Record<string, number> = s.kills ?? {};
+    const all = Object.keys(ENEMIES).sort((a, b) => ENEMIES[a].level - ENEMIES[b].level);
+    const known = all.filter((id) => (kills[id] ?? 0) > 0);
+    if (!this.selBeast || !ENEMIES[this.selBeast]) this.selBeast = known[0] ?? all[0] ?? null;
+    list.appendChild(h('div', 'head', `${UIS.journalTabs.bestiary} <span class="dim">${UIS.found(known.length, all.length)}</span>`));
+    for (const id of all) {
+      const d = ENEMIES[id], n = kills[id] ?? 0;
+      const e = h('div', 'jrow interactive' + (id === this.selBeast ? ' on' : '') + (n > 0 ? '' : ' unknown'), n > 0
+        ? `${glyph(d.boss ? 'boss' : FACTION_GLYPH[d.faction] ?? 'enemy')}<div><div class="jt">${esc(d.name)}</div><div class="js">${UIS.killsN(n)}</div></div>`
+        : `${glyph('question', { tint: '#5a5564' })}<div><div class="jt dim">${UIS.unknown}</div></div>`);
       e.onclick = () => { this.selBeast = id; this.ui.renderMenu(); };
       list.appendChild(e);
     }
-    if (!seen.length) { list.appendChild(h('div', 'hint-box', UIS.bestiaryNone)); return; }
+    if (!this.selBeast) { list.appendChild(h('div', 'hint-box', UIS.bestiaryNone)); return; }
+    if (!((kills[this.selBeast] ?? 0) > 0)) {
+      det.innerHTML = `<div class="relic-head"><span class="slot big">${glyph('question', { scale: 2, tint: '#5a5564' })}</span><div><div class="title dim">${UIS.unknown}</div></div></div>`;
+      return;
+    }
     const d = ENEMIES[this.selBeast!], b = BESTIARY[this.selBeast!] ?? {};
     const E = UIS.enemyStats;
     det.innerHTML = `<div class="relic-head"><span class="slot big">${glyph(d.boss ? 'boss' : FACTION_GLYPH[d.faction] ?? 'enemy', { scale: 2 })}</span><div><div class="title">${esc(d.name)}</div><div class="dim">${d.title ? esc(d.title) + ' · ' : ''}${UIS.faction[d.faction] ?? ''}</div></div></div>

@@ -28,7 +28,8 @@ export interface HudData {
   indoor?: string | null;
   /** buried things sensed nearby: glints on the minimap */
   hidden?: { x: number; z: number }[];
-  buffs?: { icon: string; label: string }[];
+  /** t: seconds left, shown after the name when given */
+  buffs?: { icon: string; label: string; t?: number }[];
 }
 
 const MM = 88;           // minimap view, interface pixels
@@ -189,9 +190,10 @@ export class Hud {
     }
     const bf = o.buffs ?? [];
     // what clings to the wanderer (fire, cold, webs) is marked in red with its name; boons are plain gold-rimmed icons
+    const left = (t?: number) => (t !== undefined && t > 0 ? `<b class="bt">${Math.ceil(t)}</b>` : '');
     setHtml(this.buffs, bf.map((b) => (HARM.has(b.icon)
-      ? `<span class="buff bad">${glyph(iconId(b.icon))}<em>${esc(b.label)}</em></span>`
-      : `<span class="buff">${glyph(iconId(b.icon))}</span>`)).join(''));
+      ? `<span class="buff bad">${glyph(iconId(b.icon))}<em>${esc(b.label)}</em>${left(b.t)}</span>`
+      : `<span class="buff">${glyph(iconId(b.icon))}${left(b.t)}</span>`)).join(''));
 
     // ---- compass
     const camB = -o.camYaw;

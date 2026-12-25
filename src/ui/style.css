@@ -227,6 +227,8 @@ kbd, .key { display: inline-block; min-width: 8px; height: 12px; padding: 0 3px;
 .hs.gap { margin-right: 8px; }
 .buffs { position: absolute; right: calc(100% + 6px); bottom: 100px; display: flex; flex-direction: column-reverse; align-items: flex-end; gap: 5px; }
 .buff { display: flex; align-items: center; height: 16px; padding: 1px; background: rgba(10, 8, 12, .84); outline: 1px solid #050408; box-shadow: 0 0 0 2px var(--gold-lo), 0 0 0 3px #050408; }
+.buff .bt { min-width: 10px; padding: 0 3px 0 1px; font: 10px/16px 'Galmuri9', sans-serif; text-align: right; color: #fff; }
+.jrow.unknown { background: #100e14; }
 .buff em { padding: 0 4px 0 2px; font: 10px/16px 'Galmuri9', sans-serif; font-style: normal; white-space: nowrap; color: #fca084; }
 .buff.bad { background: rgba(42, 6, 12, .9); box-shadow: 0 0 0 2px var(--blood), 0 0 0 3px #050408; animation: blink .6s steps(2) infinite; }
 

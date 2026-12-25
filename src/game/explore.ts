@@ -377,14 +377,11 @@ export class Exploring {
     this.take(r);
     if (r.first && !r.spent) g.ui.notify(EXPLORE_TEXT.mapMarked, 'quest', 6);
     const text = (m.intro ? `${m.intro}\n\n${m.hint}` : m.hint) + (r.spent ? `\n\n${EXPLORE_TEXT.mapSpent}` : '');
-    const show = (g.ui as unknown as { showTreasureMap?: (title: string, hint: string, target: { x: number; z: number }, onClose: () => void) => void }).showTreasureMap;
-    if (show) {
-      const prev = g.mode;
-      g.mode = 'reader';
-      g.input.exitLock();
-      audio.play('pageTurn');
-      show.call(g.ui, m.name, text, { x: r.site.x, z: r.site.z }, () => { g.mode = prev === 'reader' ? 'play' : prev; if (g.mode === 'play') g.input.requestLock(); });
-    } else g.openReader(m.name, text);
+    const prev = g.mode;
+    g.mode = 'reader';
+    g.input.exitLock();
+    audio.play('pageTurn');
+    g.ui.showTreasureMap(m.name, text, { x: r.site.x, z: r.site.z }, () => { g.mode = prev === 'reader' ? 'play' : prev; if (g.mode === 'play') g.input.requestLock(); });
     return true;
   }
 
