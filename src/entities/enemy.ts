@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createHumanoid, createGhoul, createWraith, createCultist, createCryptGuardian, type HumanoidRig, type HumanAction } from '../models/humanoid';
-import { createWolf, createDeer, createBoar, createTroll, type BeastRig, type BeastAction } from '../models/creatures';
+import { createDeer, createBoar, createTroll, type BeastRig, type BeastAction } from '../models/creatures';
+import { createWolf } from '../models/creatures-wolf';
 import type { EnemyDef } from '../data/enemies';
 import type { EliteMod } from '../data/elites';
 import { eliteStats, eliteEpithet, eliteXpMult, eliteLootBoost, eliteResist, eliteSplit, eliteColor } from '../logic/elites';
