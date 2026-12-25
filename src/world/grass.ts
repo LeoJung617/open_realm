@@ -3,6 +3,7 @@ import { groundHeight, regionMasks, roadDistance, makeNoise2D, LOC } from '../lo
 import { hash2 } from './util';
 import { groundColorAt, GROUND_MACRO_GLSL } from './terrain';
 import { SURFACE_UNIFORMS } from '../models/materials';
+import { vegFocus } from './vegetation';
 
 const TILE = 20;
 const RADIUS = 3; // tiles around the camera -> 7x7
@@ -124,9 +125,11 @@ export class GrassSystem {
             float back = pow(clamp(dot(-gv, uSunView), 0.0, 1.0), 4.0);
             outgoingLight += diffuseColor.rgb * uSunColor * back * vBladeH * 0.35;
           }
-          #include <opaque_fragment>`);
+          #include <opaque_fragment>`)
+        // the scene target's alpha is the outline weight: grass takes no ink line
+        .replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragColor.a = 0.0;');
     };
-    this.mat.customProgramCacheKey = () => 'or-grass-v2';
+    this.mat.customProgramCacheKey = () => 'or-grass-v3';
     this.group.name = 'grass';
   }
 
@@ -197,6 +200,7 @@ export class GrassSystem {
 
   update(t: number, center: THREE.Vector3, player: THREE.Vector3, wind: number) {
     this.uniforms.uTime.value = t;
+    vegFocus.set(player.x, player.y + 1.2, player.z); // plants between the camera and the wanderer open up
     this.uniforms.uPlayer.value.copy(player);
     this.uniforms.uCenter.value.copy(center);
     this.uniforms.uWind.value = 0.6 + wind * 1.4;

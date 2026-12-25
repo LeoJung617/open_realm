@@ -1316,3 +1316,665 @@ export function createChapelRuin(seed = 1): Prop {
     { x: 0, z: -hz + 1.35, r: 0.95 }, { x: -1.35, z: 2.5, r: 0.55 },
   ]);
 }
+
+// ------------------------------------------------------------------ sacred and buried places
+
+/**
+ * Rows of carved writing in the current frame's xy plane (centred on x, from y = 0 up to h, lifted
+ * off the surface): dashes in `color`; `scratch` is the share of rows gouged through in `scratchCol`.
+ */
+export function addWriting(b: ModelBuilder, w: number, h: number, rows: number, seed: number, color: number, scratch = 0, scratchCol = 0xb4b2a6): void {
+  const r = rng(seed * 11 + 3);
+  const rh = h / rows;
+  for (let j = 0; j < rows; j++) {
+    const y = h - (j + 0.5) * rh;
+    let x = -w / 2;
+    while (x < w / 2 - 0.08) {
+      const len = Math.min(range(r, 0.08, 0.3), w / 2 - x);
+      b.add(box(len, rh * 0.45, 0.02), color, { p: [x + len / 2, y, 0.008], jitter: 0 });
+      x += len + range(r, 0.05, 0.09);
+    }
+    if (r() < scratch) b.add(box(w * range(r, 0.55, 1), rh * 0.3, 0.024), scratchCol, { p: [range(r, -0.08, 0.08), y, 0.01], r: [0, 0, range(r, -0.07, 0.07)], jitter: 0 });
+  }
+}
+
+/** Hanging lantern: iron cage with a glowing core. Hangs from (x, y, z) downward; the core is at y - 0.24 * s. */
+export function addLantern(b: ModelBuilder, x: number, y: number, z: number, s = 1, glow: THREE.Material = propMaterials.wisp): void {
+  iron(b, new THREE.TorusGeometry(0.05 * s, 0.018 * s, 4, 6), { p: [x, y - 0.04 * s, z] }, 0x3a3734);
+  iron(b, new THREE.ConeGeometry(0.15 * s, 0.12 * s, 4), { p: [x, y - 0.13 * s, z], r: [0, Math.PI / 4, 0] }, 0x2c2a28);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) iron(b, box(0.03 * s, 0.24 * s, 0.03 * s), { p: [x + sx * 0.09 * s, y - 0.3 * s, z + sz * 0.09 * s] }, 0x2c2a28);
+  iron(b, box(0.24 * s, 0.04 * s, 0.24 * s), { p: [x, y - 0.43 * s, z] }, 0x2c2a28);
+  b.add(new THREE.OctahedronGeometry(0.075 * s, 0), 0xffffff, { p: [x, y - 0.29 * s, z], s: [1, 1.35, 1], mat: glow, jitter: 0 });
+}
+
+/**
+ * Shrine. kind 0: wayside altar under a small shingled roof; 1: round island altar ringed with
+ * green lanterns on poles; 2: oath altar with a tall stele of names, nearly all gouged out.
+ * `fireAnchor` is the flame of the main candle (kind 1: the top of the altar).
+ */
+export function createShrine(seed = 1, kind = seed % 3, cold = false): Prop & { fireAnchor: THREE.Object3D } {
+  setColorSeed(seed + 4400);
+  const r = rng(seed * 31 + 9);
+  const b = new ModelBuilder();
+  b.aoHeight = 0.5; b.aoStrength = 0.3;
+  const sh: ShadeOpts = { moss: cold ? 0 : 0.5, rime: cold ? 1 : 0, lichen: 0.5, seed };
+  let fire: V3 = [0, 1.3, 0];
+  const col: Circle[] = [];
+  let fw = 3, fd = 3;
+  if (kind === 0) {
+    stone(b, chunk(2.3, 0.2, 1.7, seed, 0.03), C.ashDark, { p: [0, 0.1, 0] }, sh);
+    stone(b, chunk(1.3, 0.72, 0.75, seed + 1, 0.04), C.ash, { p: [0, 0.56, -0.05] }, { ...sh, moss: 0.2 });
+    stone(b, chunk(1.5, 0.14, 0.9, seed + 2, 0.03), C.ashPale, { p: [0, 0.99, -0.05] }, { ...sh, moss: 0.25 });
+    // the stele behind it, with the ring of the road carved in
+    stone(b, chunk(0.9, 2.1, 0.3, seed + 3, 0.04), 0x7c7c76, { p: [0, 1.05, -0.62], r: [-0.04, 0, 0.02] }, sh);
+    b.add(new THREE.TorusGeometry(0.2, 0.05, 4, 8), 0x1c1b1a, { p: [0, 1.72, -0.47], jitter: 0 });
+    b.add(box(0.07, 0.32, 0.03), 0x1c1b1a, { p: [0, 1.33, -0.465], jitter: 0 });
+    // roof on two posts: the gable faces the road
+    for (const s of [-1, 1]) {
+      wood(b, beam([s * 1.02, 0.15, -0.78], [s * 1.02, 2.5, -0.78], 0.14, 0.14, 0.03), pick(r, WOODS));
+      wood(b, beam([s * 1.02, 2.3, -0.78], [s * 1.12, 2.5, 0.42], 0.1, 0.1, 0.02), C.woodDark);
+      b.add(cbox(1.5, 0.09, 1.5, 0.02), s > 0 ? 0x4a3e34 : 0x41372e, {
+        p: [s * 0.64, 2.8, -0.22], r: [0, 0, -s * 0.5], surf: 'wood', jitter: 0.05,
+        faceColor: (c, _n, _f, out) => { out.multiplyScalar(Math.floor((c.z + 3) / 0.3) % 2 ? 0.78 : 1.1); },
+      });
+    }
+    wood(b, barZ(1.64, 0.13, 0.13, 0.03), C.woodDark, { p: [0, 3.16, -0.22] });
+    // what travellers left: leave one, take one
+    iron(b, lathe([[0.05, 0], [0.13, 0.03], [0.17, 0.1], [0.15, 0.1], [0.1, 0.04]], 7), { p: [0.36, 1.06, 0.12] }, C.brass);
+    addCandle(b, -0.42, 1.06, 0.08, 0.22, true);
+    addCandle(b, -0.26, 1.06, -0.18, 0.12, true);
+    b.add(blob(0.11, { detail: 0, amp: 0.15, seed }), 0x8a6a40, { p: [0.05, 1.11, 0.12], s: [1.4, 0.7, 1], jitter: 0.06 });
+    for (const [x, z] of [[0.72, 0.62], [0.9, 0.55]]) b.add(cbox(0.13, 0.26, 0.26, 0.03), 0x33261c, { p: [x, 0.33, z], r: [0, 0.3, 0], surf: 'leather', jitter: 0.06 });
+    for (let i = 0; i < 4; i++) b.add(box(0.06, 0.015, 0.06), C.gold, { p: [range(r, -0.1, 0.3), 1.068, range(r, -0.3, -0.05)], r: [0, r() * 3, 0], mat: matMetal, surf: 'metal', jitter: 0 });
+    fire = [-0.42, 1.34, 0.08];
+    col.push({ x: 0, z: -0.25, r: 1.05 });
+    fw = 3.0; fd = 2.4;
+  } else if (kind === 1) {
+    stone(b, lathe([[1.9, 0], [1.8, 0.22], [1.4, 0.22], [1.35, 0.42], [0, 0.42]], 10), C.ash, { jitter: 0.08, group: 2 }, { ...sh, moss: 0.7, damp: 0.5 });
+    stone(b, chunk(1.0, 0.7, 0.72, seed + 1, 0.04), 0x5c5e5c, { p: [0, 0.77, 0] }, sh);
+    stone(b, chunk(1.25, 0.13, 0.9, seed + 2, 0.03), C.ashPale, { p: [0, 1.18, 0] }, { ...sh, moss: 0.3 });
+    // the cured hung a lantern here on their way home
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2 + 0.6 + range(r, -0.2, 0.2), d = range(r, 2.3, 2.9), h = range(r, 2.1, 3.0);
+      const x = Math.cos(a) * d, z = Math.sin(a) * d, lx = range(r, -0.25, 0.25), lz = range(r, -0.2, 0.2);
+      wood(b, pole([x, -0.1, z], [x + lx, h, z + lz], 0.07, 0.045, 5), pick(r, WOODS), { surf: 'bark' }, { dampH: 0.8, damp: 0.5 });
+      const hx = x + lx - Math.cos(a) * 0.42, hz = z + lz - Math.sin(a) * 0.42;
+      wood(b, beam([x + lx, h - 0.12, z + lz], [hx, h - 0.02, hz], 0.05, 0.05, 0.012), C.woodDark);
+      addLantern(b, hx, h - 0.04, hz, i % 2 ? 1.0 : 1.25);
+      if (i % 2) b.add(tatter(0.22, 0.6, seed + i, { nx: 2, ny: 3, torn: 0.5 }), pick(r, [C.ragPale, C.rag, C.ragRed]), { p: [x + lx, h - 0.3, z + lz + 0.06], mat: matCloth, surf: 'cloth', jitter: 0.08 });
+      col.push({ x, z, r: 0.2 });
+    }
+    for (let i = 0; i < 3; i++) b.add(lathe([[0.05, 0], [0.08, 0.04], [0.07, 0.16], [0.03, 0.2], [0.04, 0.25]], 6), pick(r, [0x4a5a40, 0x6a5a3a, 0x3a4a52]), { p: [-0.35 + i * 0.3, 1.245, range(r, -0.2, 0.2)], jitter: 0.05 });
+    addLantern(b, 0.42, 1.76, -0.1, 1.2);
+    fire = [0, 1.3, 0];
+    col.push({ x: 0, z: 0, r: 1.5 });
+    fw = 6.4; fd = 6.4;
+  } else {
+    stone(b, chunk(3.4, 0.22, 2.6, seed, 0.03), C.ashDark, { p: [0, 0.11, 0] }, sh);
+    stone(b, chunk(2.6, 0.2, 1.8, seed + 1, 0.03), C.ash, { p: [0, 0.32, -0.2] }, sh);
+    stone(b, chunk(1.5, 3.0, 0.42, seed + 2, 0.04), 0x82827c, { p: [0, 1.9, -0.8], r: [-0.03, 0, 0] }, sh);
+    stone(b, taperBox(1.6, 0.5, 0.4, 0.46, 0.5), 0x8c8c84, { p: [0, 3.4, -0.85], jitter: 0.04 }, sh);
+    b.within(new THREE.Matrix4().makeRotationX(-0.03).setPosition(0, 0.78, -0.58), () => addWriting(b, 1.2, 2.4, 14, seed, 0x24231f, 0.85));
+    stone(b, chunk(1.6, 0.5, 0.7, seed + 3, 0.03), C.ash, { p: [0, 0.67, 0.05] }, sh);
+    stone(b, chunk(1.8, 0.12, 0.86, seed + 4, 0.03), C.ashPale, { p: [0, 0.98, 0.05] }, { ...sh, moss: 0.15 });
+    // the sword they swore on, left to rust
+    b.within(new THREE.Matrix4().makeRotationY(0.12).setPosition(0.05, 1.045, 0.08), () => {
+      iron(b, box(1.0, 0.03, 0.09), { p: [0.2, 0.015, 0] }, mixHex(0x8a8880, C.rust, 0.45));
+      iron(b, box(0.07, 0.05, 0.34), { p: [-0.32, 0.02, 0] }, 0x45423e);
+      b.add(box(0.24, 0.05, 0.06), 0x33261c, { p: [-0.46, 0.02, 0], surf: 'leather', jitter: 0.05 });
+      iron(b, new THREE.OctahedronGeometry(0.05, 0), { p: [-0.6, 0.02, 0] }, 0x45423e);
+    });
+    // where they knelt: two worn hollows
+    stone(b, chunk(1.0, 0.2, 0.5, seed + 5, 0.03), 0x5c5e5c, { p: [0, 0.32, 1.0] }, { ...sh, moss: 0 });
+    for (const s of [-1, 1]) b.add(new THREE.CircleGeometry(0.13, 6).rotateX(-Math.PI / 2), 0x2a2927, { p: [s * 0.2, 0.425, 1.0], jitter: 0 });
+    for (const s of [-1, 1]) {
+      stone(b, chunk(0.42, 0.95, 0.42, seed + 6 + s, 0.04), C.ash, { p: [s * 1.3, 0.69, -0.3] }, sh);
+      iron(b, lathe([[0.1, 1.16], [0.3, 1.22], [0.36, 1.4], [0.3, 1.4], [0.26, 1.3]], 7), { p: [s * 1.3, 0, -0.3] }, 0x33312e);
+      b.add(new THREE.CylinderGeometry(0.27, 0.27, 0.03, 7), cold ? 0xc4d2da : 0x4c4a48, { p: [s * 1.3, 1.33, -0.3], jitter: 0.1 });
+      col.push({ x: s * 1.3, z: -0.3, r: 0.36 });
+    }
+    addCandle(b, -0.62, 1.04, 0.2, 0.2, true);
+    addCandle(b, 0.66, 1.04, -0.05, 0.14, false);
+    fire = [-0.62, 1.3, 0.2];
+    col.push({ x: 0, z: -0.45, r: 1.15 });
+    fw = 3.6; fd = 3.0;
+  }
+  for (let i = 0; i < 5; i++) { const a = r() * 6.28, d = fw * 0.5 + range(r, 0, 0.5); addTuft(b, Math.cos(a) * d, Math.sin(a) * d * (fd / fw), seed + i, 0.36); }
+  const o = done(b, 'shrine', fw, fd, col);
+  return { ...o, fireAnchor: anchorAt(o.object, 'fire', fire[0], fire[1], fire[2]) };
+}
+
+/** Turf shading for mounds: three value steps in patches, darker where steep; `snow` whitens patches that face up, `wet` darkens below that height. */
+function turf(seed: number, snow = 0, wet = 0): NonNullable<PartOpts['faceColor']> {
+  const white = new THREE.Color(0xc9d6de), dark = new THREE.Color(0x191d18);
+  return (c, n, _f, out) => {
+    const v = noise3(c.x * 0.5 + seed, c.y * 0.9, c.z * 0.5 + seed * 2.3, seed);
+    out.multiplyScalar(v > 0.6 ? 1.22 : v < 0.4 ? 0.8 : 1);
+    if (n.y < 0.75) out.multiplyScalar(0.82);
+    if (snow && n.y > 0.5 && noise3(c.x * 0.35, 0.5, c.z * 0.35, seed + 9) < snow) out.lerp(white, 0.85);
+    if (wet && c.y < wet) out.lerp(dark, 0.6);
+  };
+}
+
+/** Flat black water with a few pale glints (a pool, a flooded threshold). */
+function addWater(b: ModelBuilder, x: number, z: number, rx: number, rz: number, seed: number): void {
+  const r = rng(seed * 7 + 1);
+  // a ragged shore: mud first, the water inside it
+  const shore = (k: number) => {
+    const g = new THREE.CircleGeometry(1, 16).rotateX(-Math.PI / 2);
+    const pos = g.attributes.position as THREE.BufferAttribute;
+    for (let i = 1; i < pos.count; i++) { const a = Math.atan2(pos.getZ(i), pos.getX(i)), f = k * (0.78 + 0.44 * noise3(Math.cos(a) * 1.3 + seed, Math.sin(a) * 1.3, seed * 0.7, seed)); pos.setX(i, pos.getX(i) * f); pos.setZ(i, pos.getZ(i) * f); }
+    return g;
+  };
+  b.add(shore(1.1), 0x2a2620, { p: [x, 0.02, z], s: [rx, 1, rz], surf: 'dirt', jitter: 0.1 });
+  b.add(shore(1), 0x121b1a, { p: [x, 0.035, z], s: [rx, 1, rz], jitter: 0.03 });
+  for (let i = 0; i < 6; i++) b.add(box(range(r, 0.3, 0.7), 0.004, 0.06), 0x6a7c74, { p: [x + range(r, -0.5, 0.5) * rx, 0.04, z + range(r, -0.5, 0.5) * rz], jitter: 0 });
+}
+
+/**
+ * Barrow: a turf mound with a megalithic passage and a door stone pushed half aside.
+ * kind 0: bare and windy (rag poles on top); 1: mossy, wolf and woman carved on the door stone;
+ * 2: half drowned in black water; 3: under snow, ice over the door; 4: a low mound ringed by small name stones.
+ * `doorAnchor` stands on the threshold, +z pointing out.
+ */
+export function createBarrow(seed = 1, kind = seed % 5): Prop & { doorAnchor: THREE.Object3D } {
+  setColorSeed(seed + 4500);
+  const r = rng(seed * 37 + 11);
+  const b = new ModelBuilder();
+  b.aoHeight = 0.8; b.aoStrength = 0.25;
+  const low = kind === 4, frost = kind === 3, drowned = kind === 2, mossy = kind === 1;
+  const R = low ? 4.6 : 6.0, MH = low ? 1.9 : 3.0, cz = -1.6, k = low ? 0.72 : 1;
+  const z0 = low ? 2.35 : 3.3, pw = 0.72;
+  const grass = frost ? 0x4a5348 : mossy ? 0x34401f : drowned ? 0x2c3324 : 0x3c4628;
+  b.add(moundGeo(R, R * 0.9, MH, seed, 16, 6, 0.2, 0.2), grass, { p: [0, 0, cz], surf: 'dirt', jitter: 0.06, group: 2, faceColor: turf(seed, frost ? 0.5 : 0, drowned ? 0.5 : 0) });
+  const st: ShadeOpts = { moss: frost ? 0 : mossy ? 0.9 : 0.35, lichen: 0.5, rime: frost ? 1 : 0, seed };
+  const cols = mossy ? [0x5a5e52, 0x4c5046, 0x666a5c] : frost ? [0x626c76, 0x566068, 0x6e7882] : [C.ash, C.ashDark, 0x5c5e5c];
+  // the passage: uprights in two rows, capstones across, running back under the turf
+  for (const s of [-1, 1]) for (let i = 0; i < 3; i++) {
+    const h = range(r, 1.75, 2.1) * k;
+    stone(b, column([{ y: -0.1, rx: 0.3, rz: 0.42 }, { y: h * 0.5, rx: 0.31, rz: 0.44 }, { y: h, rx: 0.2, rz: 0.3 }], 6, 0.08, seed + i * 3 + s), pick(r, cols), {
+      p: [s * (pw + 0.3), 0, z0 - 0.45 - i * 0.85], r: [0, range(r, -0.15, 0.15), s * range(r, 0, 0.08)],
+    }, st);
+  }
+  for (let i = 0; i < 3; i++) stone(b, chunk(2.5 - i * 0.15, 0.42, 1.0, seed + 20 + i, 0.07), tone(pick(r, cols), 1.12), {
+    p: [range(r, -0.08, 0.08), 2.2 * k + i * 0.04, z0 - 0.4 - i * 0.82], r: [range(r, -0.05, 0.05), range(r, -0.1, 0.1), range(r, -0.04, 0.04)],
+  }, st);
+  b.add(new THREE.PlaneGeometry(pw * 2 + 0.3, 2.05 * k), C.black, { p: [0, 1.02 * k, z0 - 0.75], jitter: 0 });
+  const door = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0.04, 0.3, 0.05)).setPosition(0.22, 0.9 * k, z0 - 0.42);
+  b.within(door, () => {
+    stone(b, chunk(1.25, 1.85 * k, 0.26, seed + 30, 0.05), mossy ? 0x70746a : 0x77756e, {}, { ...st, moss: mossy ? 0.5 : 0.2 });
+    const ink = 0x1d1c19;
+    if (mossy) {
+      // a woman and a wolf, side by side
+      for (const [w, y] of [[0.13, 0.52], [0.13, 0.36], [0.2, 0.2], [0.28, 0.04]]) b.add(box(w, 0.15, 0.02), ink, { p: [-0.27, y, 0.136], jitter: 0 });
+      b.add(box(0.14, 0.14, 0.02), ink, { p: [-0.27, 0.7, 0.136], r: [0, 0, 0.78], jitter: 0 });
+      b.add(box(0.42, 0.15, 0.02), ink, { p: [0.24, 0.2, 0.136], jitter: 0 });
+      b.add(box(0.16, 0.14, 0.02), ink, { p: [0.47, 0.32, 0.136], r: [0, 0, 0.4], jitter: 0 });
+      b.add(box(0.06, 0.16, 0.02), ink, { p: [0.42, 0.44, 0.136], jitter: 0 });
+      for (const x of [0.07, 0.17, 0.33, 0.42]) b.add(box(0.055, 0.2, 0.02), ink, { p: [x, 0.04, 0.136], jitter: 0 });
+      b.add(box(0.2, 0.055, 0.02), ink, { p: [-0.02, 0.28, 0.136], r: [0, 0, -0.5], jitter: 0 });
+    } else if (frost) {
+      // ice over the stone: whatever scratches is under it
+      b.add(box(1.32, 1.9 * k, 0.07), 0xa9c9e2, { p: [0, 0, 0.15], jitter: 0.05 });
+      for (let i = 0; i < 4; i++) b.add(box(0.05, range(r, 0.4, 0.9), 0.02), 0xe4eef4, { p: [range(r, -0.45, 0.45), range(r, -0.4, 0.4), 0.19], r: [0, 0, range(r, -0.5, 0.5)], jitter: 0 });
+    } else if (!low) b.within(new THREE.Matrix4().makeTranslation(0, -0.35, 0.135), () => addRune(b, seed, 0.6, matStandard, 0.17, 0.006, ink));
+  });
+  if (frost) for (let i = 0; i < 5; i++) { const len = range(r, 0.25, 0.7); b.add(new THREE.ConeGeometry(0.07, len, 4).rotateX(Math.PI), 0xb4d2ea, { p: [range(r, -1.0, 1.0), 2.0 - len / 2, z0 + 0.05], jitter: 0.08 }); }
+  // kerb stones round the foot
+  for (let i = 0; i < 18; i++) {
+    const a = (i / 18) * Math.PI * 2 + range(r, -0.08, 0.08);
+    if (Math.abs(Math.atan2(Math.sin(a - Math.PI / 2), Math.cos(a - Math.PI / 2))) < 0.42 || r() < 0.18) continue;
+    const s = range(r, 0.4, 0.75);
+    stone(b, rockGeo(seed + i, 0), pick(r, cols), { p: [Math.cos(a) * R * 0.97, s * 0.3, cz + Math.sin(a) * R * 0.88], s: [s * 1.2, s * 0.8, s], r: [0, r() * 6, 0] }, st);
+  }
+  const col: Circle[] = [{ x: 0, z: cz, r: R * 0.8 }, { x: 0, z: z0 - 0.6, r: 0.8 }];
+  for (const s of [-1, 1]) for (const z of [z0 - 0.5, z0 - 1.5]) col.push({ x: s * 1.05, z, r: 0.5 });
+  if (kind === 0) {
+    // rag poles on the crown: the wind is never still up here
+    for (let i = 0; i < 3; i++) {
+      const x = range(r, -1.6, 1.6), z = cz + range(r, -1.2, 0.8), h = range(r, 1.6, 2.6);
+      wood(b, pole([x, MH - 0.5, z], [x + range(r, 0.2, 0.5), MH + h, z + range(r, -0.2, 0.2)], 0.06, 0.035, 5), pick(r, WOODS), { surf: 'bark' }, { damp: 0 });
+      b.add(tatter(0.34, 1.0, seed + i, { nx: 3, ny: 5, torn: 0.55, fold: 0.1 }), pick(r, [C.ragPale, C.ragRed, C.rag]), { p: [x + 0.55, MH + h - 0.1, z], r: [0, 0, 1.1], mat: matCloth, surf: 'cloth', jitter: 0.08 });
+    }
+  } else if (drowned) {
+    addWater(b, 0.6, z0 + 1.7, 4.6, 2.6, seed);
+    for (let i = 0; i < 9; i++) addTuft(b, range(r, -5, 5.5), z0 + range(r, 0.4, 4.8), seed + i, range(r, 0.6, 1.1), 0x4a5030);
+  } else if (low) {
+    // every hound has its stone, and its name on it
+    for (let i = 0; i < 7; i++) {
+      const a = Math.PI / 2 + (i - 3) * 0.36 + (i > 2 ? 0.12 : -0.12), d = R + range(r, 0.5, 1.5);
+      if (Math.abs(i - 3) < 1) continue;
+      const m = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(range(r, -0.1, 0.1), Math.PI / 2 - a + range(r, -0.3, 0.3), range(r, -0.12, 0.12))).setPosition(Math.cos(a) * d, 0, cz + Math.sin(a) * d * 0.9);
+      b.within(m, () => {
+        stone(b, chunk(0.5, 0.8, 0.2, seed + 40 + i, 0.04), pick(r, cols), { p: [0, 0.36, 0] }, st);
+        b.within(new THREE.Matrix4().makeTranslation(0, 0.42, 0.1), () => addWriting(b, 0.36, 0.22, 2, seed + i, 0x1d1c19));
+      });
+      col.push({ x: Math.cos(a) * d, z: cz + Math.sin(a) * d * 0.9, r: 0.3 });
+    }
+    addBone(b, placeY(1.6, 0, z0 + 0.9, 0.7), 0.4, 1.2, C.boneOld);
+  }
+  for (let i = 0; i < 6; i++) addTuft(b, range(r, -R, R), cz + R * 0.9 + range(r, -0.2, 0.8), seed + 50 + i, 0.4);
+  const o = done(b, 'barrow', R * 2 + 0.6, R * 1.8 + 2.4, col);
+  return { ...o, doorAnchor: anchorAt(o.object, 'door', 0, 0, z0 + 0.9) };
+}
+
+/**
+ * Way down into a crypt: a small stone mausoleum with a heavy door.
+ * kind 0: village crypt, the door chained from outside; 1: sunken shrine, tilted and half under
+ * black water; 2: royal tomb: a porch on two columns, two crowns over the door, rime on every ledge.
+ */
+export function createCryptEntrance(seed = 1, kind = seed % 3): Prop & { doorAnchor: THREE.Object3D } {
+  setColorSeed(seed + 4600);
+  const r = rng(seed * 43 + 5);
+  const b = new ModelBuilder();
+  b.aoHeight = 0.9; b.aoStrength = 0.28;
+  const royal = kind === 2, sunk = kind === 1;
+  const W = royal ? 6.2 : 5.0, D = royal ? 4.4 : 3.8, WH = royal ? 3.85 : 3.3, T = 0.6, fz = D / 2 - T / 2;
+  const cols = sunk ? [0x4a544c, 0x424c46, 0x525c52, 0x3a443e] : royal ? [0x7c8690, 0x727c88, 0x868f98, 0x6a747e] : WALLS;
+  const sh: ShadeOpts = { moss: royal ? 0 : sunk ? 0.8 : 0.4, rime: royal ? 1 : 0 };
+  const pale = tone(cols[2], 1.2);
+  const body = () => {
+    b.within(placeY(0, 0, fz), () => blockWall(b, { len: W, t: T, seed: seed * 3 + 1, cols, shade: sh, height: () => WH, holes: [[-0.85, 0.85, 0, 2.5]] }));
+    b.within(placeY(0, 0, -fz, Math.PI), () => blockWall(b, { len: W, t: T, seed: seed * 3 + 2, cols, shade: sh, height: () => WH }));
+    for (const s of [-1, 1]) b.within(placeY(s * (W / 2 - T / 2), 0, 0, (s * Math.PI) / 2), () => blockWall(b, { len: D - 2 * T + 0.1, t: T, seed: seed * 3 + 3 + s, cols, shade: sh, height: () => WH }));
+    // cornice, and a roof whose gable faces the visitor
+    const pd = royal ? 2.2 : 0;
+    stone(b, chunk(W + 0.5, 0.3, D + 0.5 + pd, seed + 5, 0.03), pale, { p: [0, WH + 0.15, pd / 2] }, sh);
+    stone(b, taperBox(W + 0.3, D + 0.3 + pd, 0.3, D + 0.3 + pd, royal ? 1.5 : 1.2), tone(cols[1], 0.85), { p: [0, WH + 0.3, pd / 2], jitter: 0.04 }, { ...sh, moss: royal ? 0 : 0.6 });
+    // the doorway: dark, a door of black oak and iron, a pale frame
+    b.add(box(1.7, 2.5, 0.1), C.black, { p: [0, 1.25, fz - 0.26], jitter: 0 });
+    b.add(cbox(1.62, 2.42, 0.12, 0.02), 0x2c2826, { p: [0, 1.21, fz - 0.14], surf: 'wood', jitter: 0.05, faceColor: (c, _n, _f, out) => { out.multiplyScalar(Math.floor((c.x + 4) / 0.27) % 2 ? 0.8 : 1.12); } });
+    for (const y of [0.45, 1.25, 2.05]) iron(b, box(1.62, 0.13, 0.05), { p: [0, y, fz - 0.06] }, 0x4a4743);
+    for (const s of [-1, 1]) stone(b, chunk(0.42, 2.5, T + 0.2, seed + 7 + s, 0.03), pale, { p: [s * 1.06, 1.25, fz] }, { ...sh, moss: 0.15 });
+    stone(b, chunk(2.7, 0.44, T + 0.28, seed + 9, 0.03), pale, { p: [0, 2.72, fz] }, sh);
+    stone(b, chunk(3.3, 0.2, 0.8, seed + 10, 0.03), tone(cols[0], 0.9), { p: [0, 0.1, fz + T / 2 + 0.34] }, sh);
+    stone(b, chunk(4.0, 0.12, 0.7, seed + 11, 0.03), tone(cols[1], 0.8), { p: [0, 0.06, fz + T / 2 + 0.98] }, sh);
+    if (kind === 0) {
+      // chained shut, from outside
+      const zc = fz + 0.02;
+      for (const s of [-1, 1]) for (let i = 0; i < 10; i++) {
+        const t = i / 9;
+        iron(b, cbox(0.11, 0.2, 0.05, 0.015), { p: [s * (-0.95 + t * 1.9), 2.25 - t * 1.75, zc + (i % 2) * 0.03], r: [0, i % 2 ? Math.PI / 2 : 0, s * 0.82] }, i % 2 ? 0x55524c : 0x33312e);
+      }
+      iron(b, cbox(0.3, 0.34, 0.12, 0.02), { p: [0, 1.3, zc + 0.08] }, mixHex(C.iron, C.rust, 0.55));
+      iron(b, new THREE.TorusGeometry(0.11, 0.035, 4, 7, Math.PI), { p: [0, 1.47, zc + 0.08] }, 0x45423e);
+      for (const s of [-1, 1]) iron(b, new THREE.TorusGeometry(0.1, 0.035, 4, 7), { p: [s * 1.0, s > 0 ? 0.45 : 2.3, zc] }, 0x45423e);
+    } else if (royal) {
+      // two crowns over the door, and the porch on its columns
+      for (const s of [-1, 1]) b.within(new THREE.Matrix4().makeTranslation(s * 0.62, 3.2, fz + T / 2 + 0.03), () => {
+        b.add(box(0.56, 0.13, 0.05), 0xb8a45c, { jitter: 0 });
+        for (const x of [-0.22, 0, 0.22]) b.add(box(0.13, 0.13, 0.05), 0xb8a45c, { p: [x, 0.14, 0], r: [0, 0, Math.PI / 4], jitter: 0 });
+      });
+      for (const s of [-1, 1]) {
+        const x = s * (W / 2 - 0.55), z = fz + 2.0;
+        stone(b, chunk(0.85, 0.3, 0.85, seed + 12 + s, 0.03), pale, { p: [x, 0.15, z] }, sh);
+        stone(b, column([{ y: 0.3, rx: 0.36 }, { y: 0.5, rx: 0.3 }, { y: WH - 0.35, rx: 0.27 }, { y: WH - 0.15, rx: 0.4 }, { y: WH, rx: 0.42 }], 8, 0, seed + s, false), cols[2], { p: [x, 0, z], r: [0, Math.PI / 8, 0] }, sh);
+      }
+    } else {
+      for (let i = 0; i < 7; i++) { const len = range(r, 0.3, 1.1); b.add(box(0.09, len, 0.05), tone(0x5c7c2c, range(r, 0.7, 1.1)), { p: [range(r, -W / 2, W / 2), WH - len / 2, fz + T / 2 + 0.2], jitter: 0.05 }); }
+    }
+  };
+  if (sunk) b.within(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(-0.07, 0, 0.09)).setPosition(0.2, -0.75, 0), body); else body();
+  if (sunk) {
+    addWater(b, 0.4, 0.6, 5.6, 4.4, seed);
+    for (let i = 0; i < 10; i++) { const a = r() * 6.28; addTuft(b, 0.4 + Math.cos(a) * range(r, 4.5, 6.2), 1.0 + Math.sin(a) * range(r, 3.6, 4.8), seed + i, range(r, 0.6, 1.1), 0x4a5030); }
+  }
+  const hw = W / 2 - 0.3, hd = D / 2 - 0.3;
+  const col = [...wallCircles(-hw, -hd, hw, -hd, 0.6), ...wallCircles(-hw, hd, hw, hd, 0.6), ...wallCircles(-hw, -hd, -hw, hd, 0.6), ...wallCircles(hw, -hd, hw, hd, 0.6), { x: 0, z: 0, r: Math.min(hw, hd) }];
+  if (royal) for (const s of [-1, 1]) col.push({ x: s * (W / 2 - 0.55), z: fz + 2.0, r: 0.45 });
+  const o = done(b, 'crypt-entrance', W + 1, D + (royal ? 5.4 : 3.4), col);
+  return { ...o, doorAnchor: anchorAt(o.object, 'door', 0, 0, D / 2 + (royal ? 1.2 : 1.5)) };
+}
+
+/** Cave mouth in a rock face, hung with old webs and the small bones caught in them. */
+export function createCaveMouth(seed = 1): Prop & { doorAnchor: THREE.Object3D } {
+  setColorSeed(seed + 4700);
+  const r = rng(seed * 47 + 3);
+  const b = new ModelBuilder();
+  b.aoHeight = 1.0; b.aoStrength = 0.3;
+  const cols = [0x55575a, 0x4a4c50, 0x606266, 0x3f4144];
+  const rock = (x: number, y: number, z: number, sx: number, sy: number, sz: number, sd: number, f = 1, detail = 1) =>
+    stone(b, rockGeo(seed * 7 + sd, detail), tone(pick(r, cols), f), { p: [x, y, z], s: [sx, sy, sz], r: [range(r, -0.15, 0.15), r() * 6.28, range(r, -0.15, 0.15)], jitter: 0.07 }, { moss: 0.14, mossCol: 0x47502e, lichen: 0.4, seed: seed + sd, dampH: 1.2, damp: 0.5 });
+  // the cliff: two shoulders, a brow over the mouth and a mass behind
+  rock(-3.7, 1.9, -1.2, 2.9, 2.9, 2.6, 1, 1, 2);
+  rock(3.8, 2.1, -1.0, 3.0, 3.2, 2.7, 2, 1, 2);
+  rock(-6.3, 1.0, -1.6, 2.2, 1.8, 2.2, 3, 0.9);
+  rock(6.5, 1.1, -1.8, 2.4, 1.9, 2.2, 4, 0.9);
+  rock(0, 4.7, -1.6, 4.3, 1.9, 3.0, 5, 1.05, 2);
+  rock(-1.4, 5.9, -3.2, 3.6, 2.2, 3.0, 6, 0.85);
+  rock(2.6, 5.5, -3.4, 3.4, 2.0, 2.8, 7, 0.85);
+  rock(0, 2.0, -4.8, 5.5, 3.6, 2.6, 8, 0.7);
+  b.add(new THREE.PlaneGeometry(4.4, 3.6), C.black, { p: [0, 1.7, -1.3], jitter: 0 });
+  rock(-1.55, 0.5, 0.35, 0.7, 0.9, 0.7, 9);
+  rock(1.6, 0.4, 0.5, 0.6, 0.7, 0.6, 10);
+  for (let i = 0; i < 4; i++) { const len = range(r, 0.45, 0.9); stone(b, new THREE.ConeGeometry(range(r, 0.14, 0.22), len, 5).rotateX(Math.PI), cols[i % 4], { p: [-1.0 + i * 0.66 + range(r, -0.1, 0.1), 3.2 - len / 2, range(r, -0.5, 0.0)] }, { moss: 0 }); }
+  // webs across the upper corners, grey with dust
+  const web = 0xb4b3aa;
+  const strand = (p0: V3, p1: V3, w = 0.04) => b.add(beam(p0, p1, w, 0.025, 0.006, false), web, { jitter: 0.05 });
+  for (const s of [-1, 1]) {
+    const c0: V3 = [s * 1.75, 3.05, 0.2];
+    const ends: V3[] = [];
+    for (let i = 0; i < 5; i++) { const a = -0.15 - i * 0.36; ends.push([c0[0] - s * Math.cos(a) * range(r, 1.5, 2.1), c0[1] + Math.sin(a) * range(r, 1.5, 2.1), 0.2 + i * 0.03]); strand(c0, ends[i]); }
+    for (const t of [0.45, 0.8]) for (let i = 0; i < 4; i++) {
+      const p = (e: V3): V3 => [c0[0] + (e[0] - c0[0]) * t, c0[1] + (e[1] - c0[1]) * t - 0.05, c0[2] + (e[2] - c0[2]) * t];
+      strand(p(ends[i]), p(ends[i + 1]), 0.035);
+    }
+  }
+  // what the webs caught
+  for (let i = 0; i < 4; i++) {
+    const x = -1.2 + i * 0.75 + range(r, -0.15, 0.15), len = range(r, 0.4, 0.9);
+    b.add(box(0.03, len, 0.02), web, { p: [x, 2.7 - len / 2, 0.25], jitter: 0 });
+    if (i % 2) addBone(b, new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0, 0, 1.3)).setPosition(x, 2.7 - len - 0.1, 0.25), 0.22, 0.8, C.bone);
+    else b.add(blob(0.16, { detail: 0, amp: 0.2, seed: seed + i, scale: [0.8, 1.5, 0.8] }), 0xc4c2b6, { p: [x, 2.7 - len - 0.2, 0.25], jitter: 0.06 });
+  }
+  addRubble(b, 8, 0, 1.8, 3.6, 1.0, seed, cols, [0.25, 0.6]);
+  for (let i = 0; i < 6; i++) addTuft(b, range(r, -6, 6), range(r, 0.8, 2.4), seed + i, 0.4);
+  const o = done(b, 'cave-mouth', 17, 9, [
+    { x: -3.8, z: -1.2, r: 2.6 }, { x: 3.9, z: -1.0, r: 2.7 }, { x: -6.3, z: -1.6, r: 1.8 }, { x: 6.5, z: -1.8, r: 1.9 }, { x: 0, z: -3.4, r: 3.2 }, { x: 0, z: -1.2, r: 1.5 },
+  ]);
+  return { ...o, doorAnchor: anchorAt(o.object, 'door', 0, 0, 1.3) };
+}
+
+// ------------------------------------------------------------------ wrecks, camps and what the road leaves
+
+/** Bakes a finished prop into a builder (its meshes keep their materials), placed by `m`. */
+export function bakeInto(b: ModelBuilder, p: { object: THREE.Object3D }, m: THREE.Matrix4): void {
+  p.object.updateMatrixWorld(true);
+  const frame = b.frame ? b.frame.clone().multiply(m) : m;
+  p.object.traverse((n) => {
+    const mesh = n as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    b.addColored(mesh.geometry.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(frame, mesh.matrixWorld)), mesh.material as THREE.Material);
+    mesh.geometry.dispose();
+  });
+}
+
+/** Drops whole quads from a grid geometry: torn cloth. */
+function tear(g: THREE.BufferGeometry, p: number, seed: number): THREE.BufferGeometry {
+  const src = (g.index ? g.toNonIndexed() : g).attributes.position as THREE.BufferAttribute;
+  const r = rng(seed * 3 + 1), out: number[] = [];
+  for (let i = 0; i < src.count; i += 6) {
+    if (r() < p) continue;
+    for (let k = i; k < Math.min(i + 6, src.count); k++) out.push(src.getX(k), src.getY(k), src.getZ(k));
+  }
+  const o = new THREE.BufferGeometry();
+  o.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
+  o.computeVertexNormals();
+  return o;
+}
+
+/** Cloth sheet over a point function P(u, v), u and v in 0..1 (for matCloth). */
+function sheet(P: (u: number, v: number) => V3, nu: number, nv: number): THREE.BufferGeometry {
+  const pos: number[] = [], idx: number[] = [];
+  for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) pos.push(...P(i / nu, j / nv));
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const a = j * (nu + 1) + i, c = a + nu + 1; idx.push(a, c, a + 1, a + 1, c, c + 1); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+/** Spoked cart wheel in the frame's xy plane (axle along z). */
+function addWheel(b: ModelBuilder, m: THREE.Matrix4, R = 0.55, broken = false): void {
+  b.within(m, () => {
+    b.add(new THREE.TorusGeometry(R, 0.065, 4, 10, broken ? Math.PI * 1.45 : Math.PI * 2), C.woodDark, { surf: 'wood', jitter: 0.08 });
+    for (let i = 0; i < (broken ? 4 : 6); i++) { const a = (i / 6) * Math.PI * 2 + 0.3; b.add(beam([0, 0, 0], [Math.cos(a) * R, Math.sin(a) * R, 0], 0.07, 0.06, 0.012, false), C.wood, { surf: 'wood', jitter: 0.06 }); }
+    b.add(new THREE.CylinderGeometry(0.12, 0.12, 0.2, 6).rotateX(Math.PI / 2), C.woodPale, { surf: 'wood', jitter: 0.06 });
+    iron(b, new THREE.CylinderGeometry(0.07, 0.07, 0.24, 5).rotateX(Math.PI / 2), {}, 0x33312e);
+  });
+}
+
+/** Someone wrapped for burial: a long bundle bound with cord, lying along the frame's x. */
+function addShroud(b: ModelBuilder, m: THREE.Matrix4, seed: number, len = 1.7): void {
+  b.within(m, () => {
+    b.add(blob(0.25, { detail: 1, amp: 0.14, seed, scale: [len / 0.5, 0.8, 1] }), pick(rng(seed), [C.rag, C.ragPale, 0x7a705c]), { p: [0, 0.2, 0], surf: 'cloth', jitter: 0.08, faceColor: (_c, n, _f, out) => { out.multiplyScalar(n.y > 0.3 ? 1.15 : 0.72); } });
+    for (const k of [-0.3, 0.02, 0.32]) b.add(box(0.05, 0.42, 0.52), tone(C.rope, 0.55), { p: [k * len, 0.2, 0], jitter: 0 });
+  });
+}
+
+/**
+ * Broken cart. kind 0: a covered wagon down on one axle, gone through, a child's shoe left behind;
+ * 1: a flat cart thrown on its side, its shrouded load spilled, the horse's bones still in the shafts.
+ */
+export function createBrokenCart(seed = 1, kind = seed % 2): Prop {
+  setColorSeed(seed + 4800);
+  const r = rng(seed * 53 + 7);
+  const b = new ModelBuilder();
+  b.aoHeight = 0.5; b.aoStrength = 0.3;
+  const L = 2.9, W = 1.45;
+  const bed = () => {
+    for (let i = 0; i < 5; i++) wood(b, barX(L, 0.08, W / 5 - 0.02, 0.015), WOODS[(i + seed) % 5], { p: [0, 0, (i - 2) * (W / 5)] });
+    for (const s of [-1, 1]) {
+      for (const y of [0.2, 0.42]) wood(b, barX(L, 0.17, 0.06, 0.015), WOODS[(s + 2 + seed) % 5], { p: [0, y, s * (W / 2 - 0.03)] });
+      for (const x of [-L / 2 + 0.15, 0, L / 2 - 0.15]) wood(b, bar(0.08, 0.62, 0.08, 0.015), C.woodDark, { p: [x, 0.3, s * (W / 2 + 0.03)] });
+    }
+  };
+  const axle = (x: number) => wood(b, barZ(W + 0.5, 0.12, 0.12, 0.02), C.woodDark, { p: [x, -0.12, 0] });
+  if (kind === 0) {
+    const M = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0.1, 0, -0.13)).setPosition(0, 0.74, 0);
+    b.within(M, () => {
+      bed();
+      for (const x of [-L / 2 + 0.55, L / 2 - 0.55]) axle(x);
+      for (const [x, s] of [[-L / 2 + 0.55, 1], [-L / 2 + 0.55, -1], [L / 2 - 0.55, -1]]) addWheel(b, new THREE.Matrix4().makeTranslation(x, -0.12, s * (W / 2 + 0.24)));
+      wood(b, barZ(W, 0.07, 0.3, 0.015), C.woodPale, { p: [L / 2 - 0.25, 0.62, 0] });
+      // hoops, and what is left of the cover
+      for (let i = 0; i < 4; i++) b.add(new THREE.TorusGeometry(W / 2, 0.035, 4, 8, Math.PI).rotateY(Math.PI / 2), C.woodPale, { p: [-L / 2 + 0.2 + i * ((L - 0.4) / 3), 0.5, 0], surf: 'wood', jitter: 0.06 });
+      b.add(tear(new THREE.CylinderGeometry(W / 2 + 0.04, W / 2 + 0.04, L * 0.7, 8, 4, true, 0, Math.PI).rotateZ(Math.PI / 2), 0.3, seed), C.ragPale, { p: [-0.35, 0.5, 0], mat: matCloth, surf: 'cloth', jitter: 0.1 });
+      for (const s of [-1, 1]) wood(b, pole([L / 2, -0.05, s * 0.4], [L / 2 + 2.1, -0.5, s * 0.5], 0.05, 0.04, 5), C.wood, {}, { damp: 0 });
+    });
+    addWheel(b, new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(Math.PI / 2 - 0.12, 0, 0.4)).setPosition(2.3, 0.1, 1.7), 0.55, true);
+    // gone through: an emptied chest, slit sacks, and one small shoe nobody came back for
+    const ch = createCacheChest('wood', seed);
+    ch.lid.rotation.x = -1.9;
+    bakeInto(b, ch, new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0, 0.7, 1.35)).setPosition(-0.6, 0.3, 2.0));
+    for (let i = 0; i < 3; i++) b.add(blob(0.27, { detail: 1, amp: 0.2, seed: seed + i, flatBottom: -0.12 }), pick(r, [C.ragPale, C.rag, 0x7a705c]), { p: [range(r, 0.2, 1.6), 0.14, range(r, -2.2, -1.5)], s: [1.3, 0.75, 1], r: [0, r() * 3, 0], surf: 'cloth', jitter: 0.08 });
+    b.add(new THREE.CircleGeometry(0.4, 7).rotateX(-Math.PI / 2), 0x9a8c62, { p: [1.3, 0.02, -1.45], s: [1.3, 1, 0.8], surf: 'dirt', jitter: 0.14 });
+    b.add(tatter(0.7, 0.9, seed, { nx: 3, ny: 3, torn: 0.5 }).rotateX(-Math.PI / 2), C.ragBlue, { p: [-1.8, 0.03, 1.5], r: [0, 0.6, 0], mat: matCloth, surf: 'cloth', jitter: 0.1 });
+    b.add(cbox(0.1, 0.05, 0.2, 0.015), 0x2a1d14, { p: [0.9, 0.025, 2.3], r: [0, 0.5, 0], surf: 'leather', jitter: 0.04 });
+    b.add(cbox(0.1, 0.09, 0.11, 0.02), 0x6a4a30, { p: [0.875, 0.09, 2.26], r: [0, 0.5, 0], surf: 'leather', jitter: 0.04 });
+  } else {
+    const M = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(1.32, 0, 0.06)).setPosition(0, 0.82, -0.3);
+    b.within(M, () => {
+      bed();
+      axle(0);
+      for (const s of [-1, 1]) addWheel(b, new THREE.Matrix4().makeTranslation(0, -0.12, s * (W / 2 + 0.24)), 0.6);
+    });
+    // the shafts, and the horse that died in them
+    for (const s of [-1, 1]) wood(b, pole([L / 2 - 0.2, 0.12, s * 0.45 + 0.5], [L / 2 + 2.5, 0.07, s * 0.5 + 0.9], 0.055, 0.04, 5), C.wood, {}, { damp: 0.3 });
+    const hx = L / 2 + 1.3, hz = 0.75;
+    for (let i = 0; i < 7; i++) bonePart(b, new THREE.IcosahedronGeometry(0.075, 0), { p: [hx - 0.8 + i * 0.24, 0.3 - Math.abs(i - 3) * 0.035, hz], s: [1.2, 0.85, 1], jitter: 0 }, C.boneOld);
+    addRibs(b, new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0.2, Math.PI / 2, 0.1)).setPosition(hx - 0.2, 0.02, hz), 5, 2.0);
+    b.within(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0, -0.4, -0.25)).setPosition(hx + 1.1, 0.12, hz + 0.25), () => {
+      bonePart(b, taperBox(0.24, 0.26, 0.13, 0.14, 0.58).rotateZ(-Math.PI / 2), { jitter: 0.03 }, C.bone);
+      for (const s of [-1, 1]) b.add(box(0.09, 0.08, 0.04), C.black, { p: [0.14, 0.03, s * 0.115], jitter: 0 });
+      bonePart(b, box(0.42, 0.05, 0.12), { p: [0.3, -0.1, 0], r: [0, 0, -0.12], jitter: 0.03 }, C.boneOld);
+    });
+    for (const [x, z, ry] of [[hx - 0.7, hz + 0.6, 0.4], [hx - 0.5, hz - 0.55, -0.5], [hx + 0.4, hz + 0.65, 0.9], [hx + 0.5, hz - 0.5, 0.1]]) addBone(b, placeY(x, 0, z, ry), 0.62, 1.7, C.boneOld);
+    b.add(new THREE.TorusGeometry(0.3, 0.07, 4, 8), 0x33261c, { p: [hx + 0.62, 0.24, hz + 0.1], r: [0.5, 1.3, 0], surf: 'leather', jitter: 0.08 });
+    // the load
+    addShroud(b, new THREE.Matrix4().makeRotationY(0.3).setPosition(-0.4, 0, 1.3), seed);
+    addShroud(b, new THREE.Matrix4().makeRotationY(-0.5).setPosition(0.9, 0, 2.0), seed + 1, 1.5);
+    addShroud(b, new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0, 1.2, 0.25)).setPosition(-1.3, 0.12, 0.7), seed + 2, 1.2);
+    // the bell that warned the road
+    wood(b, pole([-L / 2 - 0.1, 0, -0.9], [-L / 2 - 0.5, 1.5, -1.0], 0.05, 0.04, 5), C.woodDark, {}, { damp: 0.3 });
+    iron(b, lathe([[0.15, 0], [0.13, 0.05], [0.09, 0.17], [0.03, 0.21]], 6), { p: [-L / 2 - 0.42, 1.2, -0.87] }, mixHex(C.brass, C.rust, 0.5));
+  }
+  for (let i = 0; i < 5; i++) addTuft(b, range(r, -2.6, 2.6), range(r, -2.2, 2.4), seed + i, 0.36);
+  return done(b, 'broken-cart', kind === 0 ? 6.2 : 6.6, 5.0, kind === 0 ? [{ x: -0.5, z: 0, r: 1.25 }, { x: 0.8, z: 0, r: 1.1 }] : [{ x: 0, z: -0.3, r: 1.5 }]);
+}
+
+/** Boat wreck: the ribs of a clinker hull heeled over on the shore, a snapped mast across it. */
+export function createBoatWreck(seed = 1): Prop {
+  setColorSeed(seed + 4900);
+  const r = rng(seed * 59 + 3);
+  const b = new ModelBuilder();
+  b.aoHeight = 0.5; b.aoStrength = 0.3;
+  b.add(moundGeo(3.6, 1.7, 0.3, seed, 12, 3, 0.35, 0.3), 0x3a352c, { surf: 'dirt', jitter: 0.08, faceColor: earthTones(seed, 0x3a352c, 0.7, 1.25) });
+  b.within(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0.48, 0.08, 0.03)).setPosition(0, 0.2, 0.1), () => {
+    wood(b, beam([-2.6, 0.05, 0], [2.2, 0.05, 0], 0.16, 0.2, 0.03), C.woodDark, {}, null);
+    wood(b, beam([2.2, 0.05, 0], [3.05, 1.2, 0], 0.15, 0.18, 0.03), C.woodDark, {}, null);
+    wood(b, beam([-2.6, 0.05, 0], [-2.95, 0.85, 0], 0.15, 0.18, 0.03), C.woodDark, {}, null);
+    const tips: V3[][] = [[], []];
+    for (let i = 0; i < 7; i++) {
+      const x = -2.2 + i * 0.72, w = 1.0 * Math.pow(Math.sin((Math.PI * (i + 1)) / 8), 0.7);
+      for (const [si, s] of [[0, -1], [1, 1]]) {
+        const gone = s > 0 && (i === 2 || i === 5);
+        if (!gone) {
+          wood(b, beam([x, 0.05, 0], [x, 0.3, s * w * 0.78], 0.09, 0.1, 0.02, false), WOODS[(i + seed) % 5], {}, null);
+          wood(b, beam([x, 0.3, s * w * 0.78], [x, 0.9, s * w], 0.09, 0.1, 0.02), WOODS[(i + seed) % 5], {}, null);
+        }
+        tips[si].push([x, 0.9, s * w]);
+      }
+    }
+    // strakes: most of the low side, a few lengths of the high one
+    for (let i = 0; i < 6; i++) for (const [h, k] of [[0.3, 0.78], [0.6, 0.9], [0.88, 1.0]]) {
+      const a = tips[0][i], c = tips[0][i + 1];
+      if (r() < 0.86) wood(b, beam([a[0] - 0.05, h, a[2] * k - 0.04], [c[0] + 0.05, h, c[2] * k - 0.04], 0.26, 0.04, 0.01, false), WOODS[(i + Math.round(h * 9)) % 5], {}, null);
+      const a2 = tips[1][i], c2 = tips[1][i + 1];
+      if (h > 0.8 && i % 3 !== 1) wood(b, beam([a2[0], h, a2[2] + 0.04], [c2[0], h, c2[2] + 0.04], 0.24, 0.04, 0.01, false), C.woodPale, {}, null);
+    }
+    wood(b, barZ(1.7, 0.26, 0.06, 0.015), C.woodPale, { p: [-0.4, 0.6, 0] }, null);
+    wood(b, pole([0.35, 0.1, 0], [0.4, 1.5, 0.05], 0.1, 0.09, 6), C.wood, {}, { damp: 0 });
+  });
+  wood(b, pole([0.2, 1.2, 0.6], [-2.9, 0.25, 2.3], 0.09, 0.06, 6), C.woodPale, {}, { damp: 0.3 });
+  b.add(tatter(1.3, 1.1, seed, { nx: 4, ny: 4, torn: 0.6, fold: 0.1 }), 0x777060, { p: [-1.4, 0.82, 1.5], r: [0.9, 0.5, 0.3], mat: matCloth, surf: 'cloth', jitter: 0.1 });
+  wood(b, pole([1.4, 0.06, 1.7], [3.4, 0.1, 2.2], 0.035, 0.035, 5), C.wood, {}, { damp: 0 });
+  wood(b, cbox(0.5, 0.04, 0.2, 0.01), C.woodPale, { p: [3.5, 0.1, 2.23], r: [0, -0.25, 0] }, { damp: 0 });
+  b.add(new THREE.TorusGeometry(0.24, 0.06, 4, 8).rotateX(Math.PI / 2), C.rope, { p: [2.4, 0.08, -1.2], surf: 'cloth', jitter: 0.08 });
+  for (let i = 0; i < 5; i++) addTuft(b, range(r, -3.2, 3.2), range(r, -1.6, 2.2), seed + i, 0.5, 0x4a5030);
+  return done(b, 'boat-wreck', 7.0, 4.6, [{ x: -1.2, z: 0.1, r: 1.3 }, { x: 1.0, z: 0.1, r: 1.3 }]);
+}
+
+/** One weapon left standing in the ground. kind 0 spear, 1 sword. */
+function addStuck(b: ModelBuilder, x: number, z: number, kind: number, seed: number): void {
+  const r = rng(seed * 7 + 5);
+  const rust = mixHex(0x8a8880, C.rust, range(r, 0.4, 0.75));
+  const lx = range(r, -0.5, 0.5), lz = range(r, -0.4, 0.4);
+  if (kind === 0) {
+    const h = range(r, 1.7, 2.3), top: V3 = [x + lx, h, z + lz];
+    wood(b, pole([x, -0.1, z], top, 0.032, 0.028, 5), pick(r, WOODS), {}, { damp: 0.4 });
+    iron(b, pole(top, [x + lx * 1.16, h * 1.16, z + lz * 1.16], 0.055, 0.006, 4), {}, rust);
+  } else {
+    const dir = new THREE.Vector3(lx * 0.5, 1, lz * 0.5).normalize();
+    const p = (t: number): V3 => [x + dir.x * t, dir.y * t, z + dir.z * t];
+    iron(b, beam(p(-0.1), p(0.72), 0.075, 0.025, 0.006), {}, rust);
+    iron(b, beam([p(0.74)[0] - 0.17, p(0.74)[1], p(0.74)[2]], [p(0.74)[0] + 0.17, p(0.74)[1], p(0.74)[2]], 0.05, 0.05, 0.01), {}, 0x45423e);
+    b.add(beam(p(0.76), p(0.96), 0.05, 0.05, 0.01), 0x33261c, { surf: 'leather', jitter: 0.05 });
+    iron(b, new THREE.OctahedronGeometry(0.055, 0), { p: p(1.0) }, 0x45423e);
+  }
+}
+
+/** Battlefield debris: a spear and a sword left standing, a split shield, a helm, spent arrows. */
+export function createBattleDebris(seed = 1): Prop {
+  setColorSeed(seed + 5000);
+  const r = rng(seed * 61 + 9);
+  const b = new ModelBuilder();
+  b.aoHeight = 0.3; b.aoStrength = 0.3;
+  addStuck(b, range(r, -0.9, -0.3), range(r, -0.5, 0.2), 0, seed);
+  if (seed % 3 !== 2) addStuck(b, range(r, 0.3, 0.9), range(r, -0.2, 0.5), 1, seed + 1);
+  else addStuck(b, range(r, 0.3, 0.9), range(r, -0.2, 0.5), 0, seed + 1);
+  // split shield: half a round one, boss and rim, the faded device of whoever paid for it
+  const paint = pick(r, [C.ragRed, C.ragBlue, 0x4c4a30]);
+  b.within(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(-1.25, range(r, 0, 3), 0.1)).setPosition(range(r, -0.3, 0.4), 0.12, range(r, 0.5, 0.9)), () => {
+    b.add(new THREE.CylinderGeometry(0.42, 0.42, 0.05, 10, 1, false, 0, Math.PI * 1.15).rotateX(Math.PI / 2), paint, { surf: 'wood', jitter: 0.08, faceColor: (c, _n, _f, out) => { if (Math.abs(c.x) < 0.09) out.multiplyScalar(1.7); } });
+    iron(b, new THREE.TorusGeometry(0.42, 0.03, 4, 10, Math.PI * 1.15).rotateZ(-Math.PI / 2), {}, 0x45423e);
+    iron(b, lathe([[0.13, 0], [0.1, 0.05], [0, 0.08]], 6).rotateX(Math.PI / 2), { p: [0, 0, 0.03] }, 0x55524c);
+  });
+  // helm, rolled where it fell
+  b.within(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(range(r, -0.6, 0.6), r() * 6, range(r, 0.3, 1.2))).setPosition(range(r, 0.4, 1.0), 0.14, range(r, -0.9, -0.4)), () => {
+    iron(b, lathe([[0.2, -0.03], [0.18, 0], [0.175, 0.16], [0.125, 0.27], [0, 0.31]], 7), {}, mixHex(0x6a6862, C.rust, 0.4));
+    b.add(box(0.2, 0.04, 0.03), C.black, { p: [0, 0.1, 0.175], jitter: 0 });
+  });
+  for (let i = 0; i < 3; i++) {
+    const x = range(r, -1.1, 1.1), z = range(r, -1.0, 1.0), lx = range(r, -0.3, 0.3), lz = range(r, -0.3, 0.3);
+    wood(b, pole([x, -0.05, z], [x + lx, 0.62, z + lz], 0.022, 0.02, 4), C.woodPale, {}, { damp: 0 });
+    b.add(box(0.1, 0.16, 0.015), 0x9a988c, { p: [x + lx * 0.9, 0.56, z + lz * 0.9], r: [0, r() * 3, 0], jitter: 0 });
+  }
+  for (let i = 0; i < 4; i++) addTuft(b, range(r, -1.2, 1.2), range(r, -1.1, 1.1), seed + i, 0.4);
+  return done(b, 'battle-debris', 2.6, 2.4, []);
+}
+
+/** Torn banner on a leaning pole. */
+export function createTornBanner(seed = 1): Prop {
+  setColorSeed(seed + 5050);
+  const r = rng(seed * 67 + 1);
+  const b = new ModelBuilder();
+  b.aoHeight = 0.4; b.aoStrength = 0.3;
+  const top: V3 = [range(r, 0.3, 0.6), 3.7, range(r, -0.2, 0.2)];
+  wood(b, pole([0, -0.1, 0], top, 0.06, 0.045, 6), C.woodDark, {}, { dampH: 1, damp: 0.4 });
+  wood(b, beam([top[0] - 0.1, 3.45, top[2]], [top[0] + 1.05, 3.5, top[2]], 0.06, 0.06, 0.012), C.wood, {}, { damp: 0 });
+  const col = pick(r, [C.ragRed, C.ragBlue]);
+  b.add(tatter(0.95, 1.9, seed, { nx: 5, ny: 7, torn: 0.6, holes: 0.12, fold: 0.09 }), col, { p: [top[0] + 0.5, 3.46, top[2]], mat: matCloth, surf: 'cloth', jitter: 0.08, faceColor: (c, _n, _f, out) => { if (Math.abs(c.x - top[0] - 0.5) < 0.12) out.lerp(new THREE.Color(0xa69c82), 0.8); } });
+  iron(b, pole(top, [top[0] * 1.08, 4.0, top[2] * 1.08], 0.05, 0.006, 4), {}, mixHex(0x8a8880, C.rust, 0.5));
+  for (let i = 0; i < 3; i++) { const a = r() * 6.28, s = range(r, 0.2, 0.32); stone(b, rockGeo(seed + i, 0), pick(r, STONES), { p: [Math.cos(a) * 0.3, s * 0.4, Math.sin(a) * 0.3], s: [s, s * 0.8, s] }, { moss: 0.3, seed: seed + i }); }
+  return done(b, 'torn-banner', 2.0, 1.2, [{ x: 0, z: 0, r: 0.3 }]);
+}
+
+/** Hermit's hut: woven reed walls under tiers of thatch, a cold pan by the door, the walls covered in writing. */
+export function createHermitHut(seed = 1): Prop {
+  setColorSeed(seed + 5100);
+  const r = rng(seed * 71 + 3);
+  const b = new ModelBuilder();
+  b.aoHeight = 0.8; b.aoStrength = 0.3;
+  const R = 2.1;
+  b.add(new THREE.CylinderGeometry(R, R * 1.05, 1.3, 10, 4, true), 0x5a5034, { p: [0, 0.65, 0], surf: 'thatch', jitter: 0.1, group: 2, faceColor: (c, _n, _f, out) => { out.multiplyScalar(Math.floor(c.y / 0.33) % 2 ? 0.74 : 1.08); } });
+  for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2 + 0.31; wood(b, pole([Math.cos(a) * (R + 0.05), 0, Math.sin(a) * (R + 0.05)], [Math.cos(a) * (R + 0.02), 1.4, Math.sin(a) * (R + 0.02)], 0.06, 0.05, 5), C.woodDark, { surf: 'bark' }, { damp: 0.4 }); }
+  // thatch in three tiers, each darker under its eave
+  const tiers: [number, number, number, number, number][] = [[2.8, 1.9, 1.0, 1.95, 0x5e5434], [2.1, 1.1, 1.8, 2.8, 0x6a5e3a], [1.3, 0.14, 2.65, 3.75, 0x574e32]];
+  for (const [rb, rt, y0, y1, col] of tiers) b.add(new THREE.CylinderGeometry(rt, rb, y1 - y0, 10, 1, true), col, {
+    p: [0, (y0 + y1) / 2, 0], surf: 'thatch', jitter: 0.12,
+    faceColor: (c, _n, _f, out) => { out.multiplyScalar((c.y < y0 + (y1 - y0) * 0.3 ? 0.66 : 1) * (0.85 + 0.3 * noise3(Math.atan2(c.z, c.x) * 3, 0, 0, seed))); },
+  });
+  for (const [rb, y] of [[2.8, 1.0], [2.1, 1.8], [1.3, 2.65]]) b.add(new THREE.RingGeometry(rb - 0.5, rb, 10).rotateX(Math.PI / 2), 0x1d1a14, { p: [0, y, 0], jitter: 0 });
+  b.add(blob(0.24, { detail: 0, amp: 0.2, seed }), 0x4e4630, { p: [0, 3.82, 0], s: [1, 1.4, 1], surf: 'thatch', jitter: 0.1 });
+  // the door: dark, a hide half drawn across
+  b.add(box(1.0, 1.5, 0.5), C.black, { p: [0, 0.75, R - 0.12], jitter: 0 });
+  for (const s of [-1, 1]) wood(b, bar(0.13, 1.7, 0.13, 0.03), C.woodDark, { p: [s * 0.58, 0.85, R + 0.14] });
+  wood(b, barX(1.5, 0.14, 0.16, 0.03), C.wood, { p: [0, 1.7, R + 0.14] });
+  b.add(tatter(0.62, 1.35, seed, { nx: 3, ny: 4, torn: 0.3, fold: 0.05 }), 0x4a3c2c, { p: [-0.2, 1.62, R + 0.16], mat: matCloth, surf: 'leather', jitter: 0.08 });
+  // bark sheets pinned up outside, every one written to its edge
+  for (const a of [-0.62, 0.66, 1.05]) b.within(new THREE.Matrix4().makeRotationY(a).multiply(new THREE.Matrix4().makeTranslation(0, 0.38, R + 0.06)), () => {
+    b.add(box(0.56, 0.8, 0.03), 0x9c9480, { p: [0, 0.4, 0], jitter: 0.05 });
+    b.within(new THREE.Matrix4().makeTranslation(0, 0.04, 0.012), () => addWriting(b, 0.46, 0.72, 7, seed + Math.round(a * 10), 0x1d1a14));
+  });
+  // cold pan on three stones, a drying rack, a seat
+  for (let i = 0; i < 3; i++) { const a = (i / 3) * 6.28; stone(b, rockGeo(seed + i, 0), pick(r, STONES), { p: [1.9 + Math.cos(a) * 0.3, 0.12, R + 1.5 + Math.sin(a) * 0.3], s: [0.2, 0.16, 0.2] }, { moss: 0.2 }); }
+  iron(b, lathe([[0.1, 0.22], [0.36, 0.28], [0.4, 0.38], [0.34, 0.38], [0.3, 0.32]], 8), { p: [1.9, 0, R + 1.5] }, 0x2c2a28);
+  b.add(new THREE.CylinderGeometry(0.3, 0.3, 0.03, 8), 0x5a5854, { p: [1.9, 0.335, R + 1.5], jitter: 0.12 });
+  for (const s of [-1, 1]) wood(b, pole([-2.2 + s * 0.7, 0, R + 0.9], [-2.2 + s * 0.66, 1.5, R + 0.9], 0.045, 0.04, 5), C.wood, { surf: 'bark' }, { damp: 0.3 });
+  wood(b, pole([-3.0, 1.42, R + 0.9], [-1.4, 1.46, R + 0.9], 0.035, 0.03, 5), C.woodPale, {}, { damp: 0 });
+  for (let i = 0; i < 4; i++) b.add(blob(0.09, { detail: 0, amp: 0.2, seed: seed + i, scale: [0.7, 2.2, 0.4] }), pick(r, [0x5a5648, 0x6a5e44, 0x4a5040]), { p: [-2.8 + i * 0.4, 1.18, R + 0.9], jitter: 0.08 });
+  wood(b, new THREE.CylinderGeometry(0.22, 0.24, 0.36, 7), C.wood, { p: [0.95, 0.18, R + 1.2], surf: 'bark' }, { damp: 0.3 });
+  for (let i = 0; i < 3; i++) b.add(cbox(0.3, 0.07, 0.22, 0.012), pick(r, [0x4a2c22, 0x2c3646, 0x3c3426]), { p: [0.95, 0.4 + i * 0.075, R + 1.2], r: [0, range(r, -0.4, 0.4), 0], surf: 'leather', jitter: 0.05 });
+  for (let i = 0; i < 6; i++) { const a = r() * 6.28; addTuft(b, Math.cos(a) * 3.2, Math.sin(a) * 3.2, seed + i, range(r, 0.5, 0.9), 0x5a5a34); }
+  return done(b, 'hermit-hut', 6.6, 7.4, [{ x: 0, z: 0, r: R + 0.15 }, { x: 1.9, z: R + 1.5, r: 0.4 }]);
+}
+
+/** Dry well: a ragged stone ring, a windlass with a frayed rope, coins lying thick on the bottom. */
+export function createDryWell(seed = 1): Prop {
+  setColorSeed(seed + 5200);
+  const r = rng(seed * 73 + 7);
+  const b = new ModelBuilder();
+  b.aoHeight = 0.4; b.aoStrength = 0.3;
+  ringWall(b, { R: 1.0, t: 0.36, bw: 0.52, bh: 0.3, seed, height: (a) => 0.92 + (noise3(a * 1.6, seed, 0.4, seed) - 0.5) * 0.5, shade: { moss: 0.55 } });
+  b.add(new THREE.CircleGeometry(0.84, 10).rotateX(-Math.PI / 2), 0x0f0d0b, { p: [0, 0.3, 0], jitter: 0.04 });
+  for (let i = 0; i < 14; i++) { const a = r() * 6.28, d = Math.sqrt(r()) * 0.68; b.add(box(0.09, 0.012, 0.09), pick(r, [C.gold, C.brass, 0xd0aa48]), { p: [Math.cos(a) * d, 0.31, Math.sin(a) * d], r: [0, r() * 3, 0], mat: matMetal, surf: 'metal', jitter: 0 }); }
+  // windlass: one post still true, the other gone over
+  wood(b, bar(0.16, 2.5, 0.16, 0.03), C.woodDark, { p: [-1.3, 1.2, 0] }, { dampH: 0.8, damp: 0.4 });
+  wood(b, beam([1.3, -0.1, 0], [1.72, 2.2, 0.25], 0.16, 0.16, 0.03), C.wood, {}, { dampH: 0.8, damp: 0.4 });
+  wood(b, pole([-1.4, 2.05, 0], [1.6, 1.92, 0.2], 0.09, 0.09, 6), C.woodPale, {}, { damp: 0 });
+  b.add(new THREE.TorusGeometry(0.14, 0.05, 4, 8).rotateY(Math.PI / 2), C.rope, { p: [-0.2, 2.0, 0.03], surf: 'cloth', jitter: 0.08 });
+  b.add(ropeGeo([[-0.05, 1.95, 0.05], [0, 1.4, 0.05], [0.04, 0.9, 0.02]], 0.028), C.rope, { surf: 'cloth', jitter: 0.08 });
+  iron(b, beam([-1.42, 2.05, 0], [-1.62, 2.05, 0], 0.05, 0.05, 0.01), {}, 0x33312e);
+  iron(b, beam([-1.62, 2.05, 0], [-1.62, 1.75, 0.12], 0.05, 0.05, 0.01), {}, 0x33312e);
+  for (let i = 0; i < 2; i++) b.add(tatter(0.16, 0.5, seed + i, { nx: 2, ny: 3, torn: 0.5 }), pick(r, [C.ragRed, C.ragPale, C.ragBlue]), { p: [-1.3, 1.9 - i * 0.4, 0.1], r: [0, i * 1.5, 0], mat: matCloth, surf: 'cloth', jitter: 0.08 });
+  // bucket on its side, paving round the ring
+  b.within(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0, 0.6, 1.45)).setPosition(1.5, 0.2, 1.3), () => {
+    wood(b, lathe([[0.15, 0], [0.2, 0.36], [0.17, 0.36], [0.13, 0.04]], 7), C.wood, {}, null);
+    for (const y of [0.07, 0.29]) iron(b, new THREE.TorusGeometry(0.19, 0.022, 4, 7).rotateX(Math.PI / 2), { p: [0, y, 0] }, 0x33312e);
+  });
+  for (let i = 0; i < 8; i++) { const a = (i / 8) * 6.28 + range(r, -0.2, 0.2), d = range(r, 1.55, 2.0); stone(b, chunk(range(r, 0.5, 0.85), 0.08, range(r, 0.4, 0.7), seed + i, 0.02), pick(r, [C.ashDark, 0x56585a, C.ash]), { p: [Math.cos(a) * d, 0.02, Math.sin(a) * d], r: [0, r() * 3, 0] }, { damp: 0, moss: 0.4, seed: seed + i }); }
+  for (let i = 0; i < 5; i++) { const a = r() * 6.28; addTuft(b, Math.cos(a) * 2.3, Math.sin(a) * 2.3, seed + i, 0.4); }
+  return done(b, 'dry-well', 4.4, 4.4, [{ x: 0, z: 0, r: 1.25 }, { x: -1.3, z: 0, r: 0.25 }, { x: 1.4, z: 0.05, r: 0.25 }]);
+}

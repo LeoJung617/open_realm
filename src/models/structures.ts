@@ -6,7 +6,7 @@
 // roof tiles, thatch, metal); colour is weathered per vertex (grime at the foot of walls, moss).
 // At most four materials (draw calls) per structure.
 import * as THREE from 'three';
-import { colored, matCloth, matEmissive, matMetal, matStandard, setColorSeed } from './materials';
+import { colored, matCloth, matEmissive, matMetal, matStandard, setColorSeed, SURF, type SurfaceKind } from './materials';
 import {
   ModelBuilder, blob, creased, fixWinding, lathe, noise3, pick, placeY, prism, range, rng, smoothstep, sweep,
   taperBox, xform, type PartOpts, type V3,
@@ -15,6 +15,10 @@ import {
 export interface Built {
   object: THREE.Group;
   footprint: { w: number; d: number };
+  /** local collision boxes to use instead of the single footprint box (body + outbuildings, gate posts) */
+  boxes?: LocalBox[];
+  /** chimney top of a lived-in house: where smoke would rise */
+  smokeAnchor?: THREE.Object3D;
 }
 
 /** Night-glowing window glass. The game can lower emissiveIntensity by day. */
@@ -567,33 +571,50 @@ function timberHouse(spec: HouseSpec): THREE.Group {
   return b.build('house');
 }
 
-export function createHouse(seed: number): Built {
+/** What kind of house a seed should grow into (default: picked by the seed). */
+export type HouseVariant = 'cottage' | 'town' | 'abandoned';
+
+/**
+ * Village house: crooked half-timbering on a stone plinth, a steep sagging roof, by seed a jettied
+ * upper floor, a gable over the door, an outside chimney, a woodshed, a dormer. Door on local +z.
+ * `boxes` lists the body and its outbuildings; `smokeAnchor` marks the chimney top of lived-in houses.
+ */
+export function createHouse(seed: number, variant?: HouseVariant): Built {
   const r = rng(seed * 31 + 7);
-  const storeys = r() < 0.4 ? 2 : 1;
-  const W = range(r, 6, 8), D = range(r, 4.6, 5.6);
-  const spec: HouseSpec = {
-    w: W, d: D, storeys,
-    groundStone: storeys === 2 && r() < 0.5,
-    roof: r() < 0.55 ? 'thatch' : r() < 0.6 ? 'shingle' : 'slate',
-    chimneys: 1,
-    shutter: pick(r, SHUTTERS),
-    porch: false,
-    sign: false,
-    seed,
-  };
-  const obj = timberHouse(spec);
-  return { object: obj, footprint: { w: W + 0.4, d: D + 0.4 + (storeys > 1 ? 0.6 : 0) } };
+  const dead = variant === 'abandoned';
+  const two = variant === 'town' ? true : variant === 'cottage' ? false : r() < 0.5;
+  const gableFront = two && r() < 0.4;
+  const W = gableFront ? range(r, 4.9, 5.7) : two ? range(r, 5.4, 6.9) : range(r, 5.6, 7.4);
+  const Dp = gableFront ? range(r, 5.6, 6.6) : range(r, 4.4, 5.3);
+  const roofT = r();
+  const roof: RoofKind = two ? (roofT < 0.45 ? 'shingle' : roofT < 0.72 ? 'slate' : 'thatch') : roofT < 0.7 ? 'thatch' : 'shingle';
+  return buildHouse({
+    seed, w: W, d: Dp, storeys: two ? 2 : 1,
+    ground: two && r() < 0.55 ? 'stone' : 'timber',
+    roof, gableFront,
+    jetty: two ? (r() < 0.8 ? range(r, 0.36, 0.52) : 0) : 0,
+    chimney: dead && r() < 0.3 ? 'none' : gableFront ? 'ridge' : r() < 0.62 ? 'gable' : 'ridge',
+    leanTo: !gableFront && r() < 0.45,
+    dormer: two && !gableFront && r() < 0.35,
+    finial: r() < 0.4,
+    sign: '',
+    state: dead ? 'abandoned' : 'lived',
+    lit: 0.5,
+    shutter: pick(r, SHUT),
+    plaster: pick(r, D.plaster),
+    clutter: 0.7,
+  });
 }
 
+/** The inn: a long two-storey house with a stone ground floor, jetty, dormer, horned gables and a sign. */
 export function createLonghouse(seed: number): Built {
   const r = rng(seed * 17 + 3);
-  const W = range(r, 11, 13), D = 7;
-  const spec: HouseSpec = {
-    w: W, d: D, storeys: 2, groundStone: true, roof: r() < 0.5 ? 'shingle' : 'slate', chimneys: 2,
-    shutter: pick(r, SHUTTERS), porch: true, sign: true, seed,
-  };
-  const obj = timberHouse(spec);
-  return { object: obj, footprint: { w: W + 0.4, d: D + 1.0 } };
+  const W = range(r, 11, 12.4), Dp = 6.4;
+  return buildHouse({
+    seed: seed + 400, w: W, d: Dp, storeys: 2, ground: 'stone', roof: r() < 0.5 ? 'shingle' : 'slate', gableFront: false,
+    jetty: 0.5, chimney: 'gable', leanTo: true, dormer: true, finial: true, sign: 'inn', state: 'lived', lit: 0.85,
+    shutter: SHUT[2], plaster: D.plaster[0], clutter: 1, doorW: 1.35,
+  });
 }
 
 // -------------------------------------------------------------------- village props
@@ -1824,4 +1845,1162 @@ export function createWarpBarrier(radius: number, height: number): Built {
     }
   });
   return out;
+}
+
+// ====================================================================================
+// Dark pixel-3D kit. The scene is drawn at 360 lines with one-pixel outlines, so these builders
+// write bold faceted geometry straight into arrays: no bevels, no parts thinner than a few
+// centimetres, two or three clear value steps per surface, and crooked silhouettes.
+// ====================================================================================
+
+type RGB = readonly [number, number, number];
+const LIN = new Map<number, RGB>();
+/** sRGB hex -> linear working colour (cached). */
+function lin(hex: number): RGB {
+  let c = LIN.get(hex);
+  if (!c) { const t = new THREE.Color(hex); c = [t.r, t.g, t.b]; LIN.set(hex, c); }
+  return c;
+}
+
+/** A local collision box of a structure (x, z = centre in the structure's own frame). */
+export interface LocalBox { x: number; z: number; w: number; d: number; rot?: number; low?: boolean }
+
+/** Faceted mesh writer: flat normals, per-face colour, a surface kind per face, a matrix stack. */
+class Kit {
+  private pos: number[] = [];
+  private col: number[] = [];
+  private srf: number[] = [];
+  private m = new THREE.Matrix4();
+  private stack: THREE.Matrix4[] = [];
+  private neg = false;
+  private s = 0;
+  private tv = new THREE.Vector3();
+  private kids: Kit[] = [];
+  /** brightness applied to every colour written from now on */
+  gain = 1;
+  /** per-vertex brightness from the final (model space) position: grime, soot, char */
+  shadeFn: ((x: number, y: number, z: number) => number) | null = null;
+
+  get tris(): number { return this.pos.length / 9; }
+
+  surf(kind: SurfaceKind): this { this.s = SURF[kind]; return this; }
+  /** A second kit (another material) that follows this kit's frames. */
+  link(child: Kit): this { this.kids.push(child); return this; }
+  push(m: THREE.Matrix4): this {
+    this.stack.push(this.m.clone());
+    this.m.multiply(m);
+    this.neg = this.m.determinant() < 0;
+    for (const c of this.kids) c.push(m);
+    return this;
+  }
+  pop(): this {
+    const m = this.stack.pop();
+    if (m) this.m.copy(m);
+    this.neg = this.m.determinant() < 0;
+    for (const c of this.kids) c.pop();
+    return this;
+  }
+  /** Runs fn in a frame moved to (x, y, z) and turned by ry (then rx, rz) */
+  at(x: number, y: number, z: number, ry: number, fn: () => void, rx = 0, rz = 0): this {
+    const m = new THREE.Matrix4().makeRotationY(ry);
+    if (rx) m.multiply(new THREE.Matrix4().makeRotationX(rx));
+    if (rz) m.multiply(new THREE.Matrix4().makeRotationZ(rz));
+    m.setPosition(x, y, z);
+    this.push(m); fn(); this.pop();
+    return this;
+  }
+  /** Runs fn mirrored in x (for left/right pairs). */
+  mirrorX(fn: () => void): this {
+    this.push(new THREE.Matrix4().makeScale(-1, 1, 1)); fn(); this.pop();
+    return this;
+  }
+
+  private vert(p: V3, c: RGB, f: number): void {
+    const v = this.tv.set(p[0], p[1], p[2]).applyMatrix4(this.m);
+    const k = f * this.gain * (this.shadeFn ? this.shadeFn(v.x, v.y, v.z) : 1);
+    this.pos.push(v.x, v.y, v.z);
+    this.col.push(c[0] * k, c[1] * k, c[2] * k);
+    this.srf.push(this.s);
+  }
+  /** Triangle, counter-clockwise seen from outside. */
+  tri(a: V3, b: V3, c: V3, hex: number, f = 1): this {
+    const k = lin(hex);
+    if (this.neg) { this.vert(a, k, f); this.vert(c, k, f); this.vert(b, k, f); }
+    else { this.vert(a, k, f); this.vert(b, k, f); this.vert(c, k, f); }
+    return this;
+  }
+  /** Quad a-b-c-d, counter-clockwise seen from outside. */
+  quad(a: V3, b: V3, c: V3, d: V3, hex: number, f = 1): this {
+    return this.tri(a, b, c, hex, f).tri(a, c, d, hex, f);
+  }
+  /** Quad whose front is turned toward the direction `to` (no need to mind the vertex order). */
+  quadTo(a: V3, b: V3, c: V3, d: V3, to: V3, hex: number, f = 1): this {
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    const vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2];
+    const dot = (uy * vz - uz * vy) * to[0] + (uz * vx - ux * vz) * to[1] + (ux * vy - uy * vx) * to[2];
+    return dot >= 0 ? this.quad(a, b, c, d, hex, f) : this.quad(d, c, b, a, hex, f);
+  }
+  triTo(a: V3, b: V3, c: V3, to: V3, hex: number, f = 1): this {
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    const dot = (uy * vz - uz * vy) * to[0] + (uz * vx - ux * vz) * to[1] + (ux * vy - uy * vx) * to[2];
+    return dot >= 0 ? this.tri(a, b, c, hex, f) : this.tri(a, c, b, hex, f);
+  }
+  /**
+   * Six-sided solid from a bottom ring b0..b3 and a top ring t0..t3 (same order around).
+   * Faces are turned outward automatically. skip: letters of faces to leave out — 'b' bottom,
+   * 't' top, '0'..'3' the side that runs from ring corner i to i+1.
+   */
+  hexa(b: V3[], t: V3[], hex: number, f = 1, skip = ''): this {
+    let cx = 0, cy = 0, cz = 0;
+    for (let i = 0; i < 4; i++) { cx += b[i][0] + t[i][0]; cy += b[i][1] + t[i][1]; cz += b[i][2] + t[i][2]; }
+    cx /= 8; cy /= 8; cz /= 8;
+    const face = (p: V3, q: V3, r: V3, s: V3) => {
+      const mx = (p[0] + q[0] + r[0] + s[0]) / 4 - cx, my = (p[1] + q[1] + r[1] + s[1]) / 4 - cy, mz = (p[2] + q[2] + r[2] + s[2]) / 4 - cz;
+      this.quadTo(p, q, r, s, [mx, my, mz], hex, f);
+    };
+    if (!skip.includes('b')) face(b[0], b[1], b[2], b[3]);
+    if (!skip.includes('t')) face(t[0], t[1], t[2], t[3]);
+    for (let i = 0; i < 4; i++) {
+      if (skip.includes(String(i))) continue;
+      const j = (i + 1) % 4;
+      face(b[i], b[j], t[j], t[i]);
+    }
+    return this;
+  }
+  /** Axis-aligned box from min to max corner. skip: 'x' 'X' 'y' 'Y' 'z' 'Z' (lower case = min side). */
+  box(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, hex: number, f = 1, skip = ''): this {
+    let sk = '';
+    if (skip.includes('y')) sk += 'b';
+    if (skip.includes('Y')) sk += 't';
+    if (skip.includes('z')) sk += '0';
+    if (skip.includes('X')) sk += '1';
+    if (skip.includes('Z')) sk += '2';
+    if (skip.includes('x')) sk += '3';
+    return this.hexa(
+      [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]],
+      [[x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]], hex, f, sk);
+  }
+  /** Box given by centre and size. */
+  cube(cx: number, cy: number, cz: number, w: number, h: number, d: number, hex: number, f = 1, skip = ''): this {
+    return this.box(cx - w / 2, cy - h / 2, cz - d / 2, cx + w / 2, cy + h / 2, cz + d / 2, hex, f, skip);
+  }
+  /** Tapered box standing on y0: base w0×d0, top w1×d1 shifted by (ox, oz). */
+  taper(cx: number, y0: number, cz: number, w0: number, d0: number, w1: number, d1: number, h: number, hex: number, f = 1, ox = 0, oz = 0, skip = ''): this {
+    const a = w0 / 2, b = d0 / 2, c = w1 / 2, d = d1 / 2;
+    return this.hexa(
+      [[cx - a, y0, cz - b], [cx + a, y0, cz - b], [cx + a, y0, cz + b], [cx - a, y0, cz + b]],
+      [[cx + ox - c, y0 + h, cz + oz - d], [cx + ox + c, y0 + h, cz + oz - d], [cx + ox + c, y0 + h, cz + oz + d], [cx + ox - c, y0 + h, cz + oz + d]], hex, f, skip);
+  }
+  /**
+   * Straight member from a to b with a w × d section. `up` picks where the d side points
+   * (default +z: for members lying on a wall, w is what you see and d how far they stand proud).
+   */
+  beam(a: V3, b: V3, w: number, d: number, hex: number, f = 1, up: V3 = [0, 0, 1], skip = ''): this {
+    const ax = b[0] - a[0], ay = b[1] - a[1], az = b[2] - a[2];
+    const L = Math.hypot(ax, ay, az) || 1;
+    const tx = ax / L, ty = ay / L, tz = az / L;
+    // side = t × up, then up' = side × t
+    let sx = ty * up[2] - tz * up[1], sy = tz * up[0] - tx * up[2], sz = tx * up[1] - ty * up[0];
+    let sl = Math.hypot(sx, sy, sz);
+    if (sl < 1e-5) { sx = 1; sy = 0; sz = 0; sl = 1; }
+    sx /= sl; sy /= sl; sz /= sl;
+    const ux = sy * tz - sz * ty, uy = sz * tx - sx * tz, uz = sx * ty - sy * tx;
+    const hw = w / 2, hd = d / 2;
+    const ring = (p: V3): V3[] => [
+      [p[0] - sx * hw - ux * hd, p[1] - sy * hw - uy * hd, p[2] - sz * hw - uz * hd],
+      [p[0] + sx * hw - ux * hd, p[1] + sy * hw - uy * hd, p[2] + sz * hw - uz * hd],
+      [p[0] + sx * hw + ux * hd, p[1] + sy * hw + uy * hd, p[2] + sz * hw + uz * hd],
+      [p[0] - sx * hw + ux * hd, p[1] - sy * hw + uy * hd, p[2] - sz * hw + uz * hd],
+    ];
+    return this.hexa(ring(a), ring(b), hex, f, skip);
+  }
+  /** Upright faceted frustum on y0. caps: 1 = bottom, 2 = top, 3 = both. */
+  cyl(cx: number, y0: number, cz: number, r0: number, r1: number, h: number, seg: number, hex: number, f = 1, caps = 2, a0 = 0, tone?: (i: number) => number): this {
+    const P0: V3[] = [], P1: V3[] = [];
+    for (let i = 0; i < seg; i++) {
+      const a = a0 + (i / seg) * Math.PI * 2;
+      P0.push([cx + Math.sin(a) * r0, y0, cz + Math.cos(a) * r0]);
+      P1.push([cx + Math.sin(a) * r1, y0 + h, cz + Math.cos(a) * r1]);
+    }
+    for (let i = 0; i < seg; i++) {
+      const j = (i + 1) % seg;
+      this.quad(P0[i], P0[j], P1[j], P1[i], hex, f * (tone ? tone(i) : 1));
+    }
+    if (caps & 2) for (let i = 1; i < seg - 1; i++) this.tri(P1[0], P1[i], P1[i + 1], hex, f);
+    if (caps & 1) for (let i = 1; i < seg - 1; i++) this.tri(P0[0], P0[i + 1], P0[i], hex, f);
+    return this;
+  }
+  /** Low faceted mound / stone: a squashed, jittered octahedron-like lump on y0. */
+  lump(cx: number, y0: number, cz: number, rx: number, h: number, rz: number, hex: number, r: () => number, f = 1, seg = 6): this {
+    const ring: V3[] = [], top: V3[] = [];
+    for (let i = 0; i < seg; i++) {
+      const a = (i / seg) * Math.PI * 2 + r() * 0.5;
+      const k = 0.8 + r() * 0.4;
+      ring.push([cx + Math.sin(a) * rx * k, y0, cz + Math.cos(a) * rz * k]);
+      const k2 = 0.45 + r() * 0.25;
+      top.push([cx + Math.sin(a) * rx * k2, y0 + h * (0.75 + r() * 0.25), cz + Math.cos(a) * rz * k2]);
+    }
+    for (let i = 0; i < seg; i++) {
+      const j = (i + 1) % seg;
+      this.quad(ring[i], ring[j], top[j], top[i], hex, f * (0.86 + r() * 0.28));
+    }
+    for (let i = 1; i < seg - 1; i++) this.tri(top[0], top[i], top[i + 1], hex, f * 1.08);
+    return this;
+  }
+
+  /** Builds the geometry. `warp` moves every vertex (lean, sag, wobble) before the normals are made. */
+  geo(warp?: (v: THREE.Vector3) => void): THREE.BufferGeometry {
+    const n = this.pos.length / 3;
+    const P = new Float32Array(this.pos);
+    if (warp) {
+      const v = this.tv;
+      for (let i = 0; i < n; i++) {
+        v.set(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]);
+        warp(v);
+        P[i * 3] = v.x; P[i * 3 + 1] = v.y; P[i * 3 + 2] = v.z;
+      }
+    }
+    const N = new Float32Array(n * 3);
+    for (let i = 0; i < n; i += 3) {
+      const o = i * 3;
+      const ux = P[o + 3] - P[o], uy = P[o + 4] - P[o + 1], uz = P[o + 5] - P[o + 2];
+      const vx = P[o + 6] - P[o], vy = P[o + 7] - P[o + 1], vz = P[o + 8] - P[o + 2];
+      let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      const l = Math.hypot(nx, ny, nz) || 1;
+      nx /= l; ny /= l; nz /= l;
+      for (let k = 0; k < 3; k++) { N[o + k * 3] = nx; N[o + k * 3 + 1] = ny; N[o + k * 3 + 2] = nz; }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(P, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(N, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(this.col), 3));
+    g.setAttribute('surf', new THREE.BufferAttribute(new Float32Array(this.srf), 1));
+    return g;
+  }
+  isEmpty(): boolean { return this.pos.length === 0; }
+}
+
+/** Kit parts -> a Group with one mesh per material (standard first, then glow / emissive). */
+function kitGroup(name: string, parts: [Kit, THREE.Material][], warp?: (v: THREE.Vector3) => void, extra?: THREE.Object3D[]): THREE.Group {
+  const group = new THREE.Group();
+  group.name = name;
+  for (const [k, mat] of parts) {
+    if (k.isEmpty()) continue;
+    const g = k.geo(warp);
+    g.computeBoundingBox();
+    g.computeBoundingSphere();
+    const mesh = new THREE.Mesh(g, mat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.name = name + ':' + (mat.name || 'mat');
+    group.add(mesh);
+  }
+  if (extra) for (const e of extra) group.add(e);
+  return group;
+}
+
+/** Three clear value steps (dark / base / light), weighted toward the base. */
+function step3(r: () => number, lo = 0.82, hi = 1.16): number {
+  const t = r();
+  return t < 0.28 ? lo : t < 0.8 ? 1 : hi;
+}
+/** Patchy value steps from smooth noise: neighbours share a tone, so walls and roofs read as worn areas. */
+function patch3(x: number, y: number, z: number, seed: number, lo = 0.8, hi = 1.16, scale = 0.42): number {
+  const n = noise3(x * scale, y * scale, z * scale, seed);
+  return n < 0.38 ? lo : n < 0.68 ? 1 : hi;
+}
+
+// ------------------------------------------------------------------ dark palette
+const D = {
+  plaster: [0x988f7b, 0x8b826d, 0x948468, 0x848177],
+  wattle: 0x4b3b2a,
+  timber: [0x2b2019, 0x30241b, 0x251c16],
+  stone: 0x646059,
+  stoneDark: 0x4e4b46,
+  stoneLight: 0x7b766c,
+  stoneWarm: 0x696055,
+  thatch: 0x5d5338,
+  thatchDark: 0x463e2a,
+  thatchLight: 0x716548,
+  thatchEdge: 0x84764f,
+  shingle: 0x52453b,
+  shingleDark: 0x3d332c,
+  shingleLight: 0x68594a,
+  slate: 0x40464f,
+  slateDark: 0x30353d,
+  slateLight: 0x525964,
+  moss: 0x454a2d,
+  mossDark: 0x353b27,
+  soot: 0x1b1815,
+  char: 0x161312,
+  ash: 0x5b5853,
+  door: 0x3b2b1e,
+  iron: 0x26241f,
+  wood: 0x5b4531,
+  woodDark: 0x3b2d21,
+  woodPale: 0x78634b,
+  glassDark: 0x0e0d0c,
+  crimson: 0x6e2420,
+  straw: 0x8c7c4a,
+  strawDark: 0x6d5f3a,
+  rope: 0x6b5b41,
+  canvas: 0x8b816a,
+  earth: 0x3f3324,
+  earthDark: 0x2f271c,
+  bone: 0xa9a08a,
+  violet: 0x9a6cff,
+};
+const SHUT = [0x3e4a3a, 0x34424d, 0x5a2a24, 0x6a5a34, 0x4a3f55, 0x3a3a34];
+
+type RoofKind = 'thatch' | 'shingle' | 'slate';
+const ROOF: Record<RoofKind, { base: number; dark: number; light: number; edge: number; surf: SurfaceKind; th: number; lift: number }> = {
+  thatch: { base: D.thatch, dark: D.thatchDark, light: D.thatchLight, edge: D.thatchEdge, surf: 'thatch', th: 0.3, lift: 0.1 },
+  shingle: { base: D.shingle, dark: D.shingleDark, light: D.shingleLight, edge: D.shingleDark, surf: 'tile', th: 0.1, lift: 0.06 },
+  slate: { base: D.slate, dark: D.slateDark, light: D.slateLight, edge: D.slateDark, surf: 'tile', th: 0.08, lift: 0.05 },
+};
+
+// ------------------------------------------------------------------ small kit props
+/** Barrel: eight staves in two tones, two dark hoops, a lid. ~70 tris. */
+function kBarrel(k: Kit, x: number, y: number, z: number, s = 1, r?: () => number): void {
+  k.surf('wood');
+  const a0 = r ? r() * 3 : 0;
+  const tone = (i: number) => (i % 2 ? 0.84 : 1.04);
+  k.cyl(x, y, z, 0.27 * s, 0.33 * s, 0.42 * s, 8, D.wood, 1, 0, a0, tone);
+  k.cyl(x, y + 0.42 * s, z, 0.33 * s, 0.27 * s, 0.46 * s, 8, D.wood, 1, 2, a0, tone);
+  k.surf('metal');
+  k.cyl(x, y + 0.16 * s, z, 0.315 * s, 0.335 * s, 0.07 * s, 8, D.iron, 1, 0, a0);
+  k.cyl(x, y + 0.64 * s, z, 0.335 * s, 0.315 * s, 0.07 * s, 8, D.iron, 1, 0, a0);
+}
+/** Crate with a darker frame. ~60 tris. */
+function kCrate(k: Kit, x: number, y: number, z: number, S = 0.8, ry = 0): void {
+  k.surf('wood');
+  k.at(x, y, z, ry, () => {
+    k.box(-S / 2, 0, -S / 2, S / 2, S, S / 2, D.woodPale, 0.9, 'y');
+    const e = 0.09, h = S / 2 + 0.015;
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) k.box(sx * h - e / 2, 0, sz * h - e / 2, sx * h + e / 2, S + 0.01, sz * h + e / 2, D.woodDark, 1, 'y');
+    for (const sz of [-1, 1]) k.box(-h, S - e, sz * h - e / 2, h, S + 0.012, sz * h + e / 2, D.woodDark, 1.05, 'y');
+    for (const sx of [-1, 1]) k.box(sx * h - e / 2, S - e, -h, sx * h + e / 2, S + 0.012, h, D.woodDark, 1.05, 'y');
+  });
+}
+/** Stacked firewood: rows of split logs seen end-on (pale ends, dark bark). */
+function kLogPile(k: Kit, x: number, y: number, z: number, len: number, rows: number, ry: number, r: () => number, depth = 0.55): void {
+  k.at(x, y, z, ry, () => {
+    const s = 0.24;
+    for (let j = 0; j < rows; j++) {
+      const n = Math.max(1, Math.floor(len / s) - j);
+      const x0 = -(n * s) / 2;
+      for (let i = 0; i < n; i++) {
+        const cx = x0 + (i + 0.5) * s + (r() - 0.5) * 0.03, cy = j * s * 0.92 + s / 2;
+        const dz = (r() - 0.5) * 0.1;
+        const hs = s * (0.42 + r() * 0.07);
+        k.surf('bark');
+        k.box(cx - hs, cy - hs, -depth / 2 + dz, cx + hs, cy + hs, depth / 2 + dz, D.woodDark, 0.85 + r() * 0.3, 'zZ');
+        k.surf('wood');
+        const f = 0.85 + r() * 0.4;
+        k.quad([cx - hs, cy - hs, depth / 2 + dz], [cx + hs, cy - hs, depth / 2 + dz], [cx + hs, cy + hs, depth / 2 + dz], [cx - hs, cy + hs, depth / 2 + dz], D.woodPale, f);
+        k.quad([cx + hs, cy - hs, -depth / 2 + dz], [cx - hs, cy - hs, -depth / 2 + dz], [cx - hs, cy + hs, -depth / 2 + dz], [cx + hs, cy + hs, -depth / 2 + dz], D.woodPale, f * 0.9);
+      }
+    }
+  });
+}
+/** Grain sack slumped against something. */
+function kSack(k: Kit, x: number, y: number, z: number, s: number, r: () => number): void {
+  k.surf('cloth');
+  k.taper(x, y, z, 0.5 * s, 0.42 * s, 0.34 * s, 0.3 * s, 0.55 * s, D.canvas, 0.85 + r() * 0.2, (r() - 0.5) * 0.1, (r() - 0.5) * 0.1);
+  k.taper(x, y + 0.55 * s, z, 0.16 * s, 0.16 * s, 0.22 * s, 0.2 * s, 0.12 * s, D.rope, 1);
+}
+/** Plank bench. */
+function kBench(k: Kit, x: number, y: number, z: number, len: number, ry: number): void {
+  k.surf('wood');
+  k.at(x, y, z, ry, () => {
+    k.box(-len / 2, 0.4, -0.17, len / 2, 0.47, 0.17, D.wood, 1.05);
+    for (const s of [-1, 1]) k.box(s * (len / 2 - 0.2) - 0.05, 0, -0.14, s * (len / 2 - 0.2) + 0.05, 0.4, 0.14, D.woodDark, 1, 'yY');
+  });
+}
+
+// ------------------------------------------------------------------ wall parts (drawn in a wall frame:
+// x along the wall, y up, z out of the wall; the wall surface is z = 0)
+
+type WinMode = 'lit' | 'dark' | 'shut' | 'board' | 'open';
+interface WallOpening { u: number; w: number; v: number; h: number; kind: 'door' | 'win'; mode: WinMode }
+
+/** Window: glass (glowing or dead), a bold frame, a cross of glazing bars, sill, shutters. */
+function kWindow(k: Kit, glow: Kit, u: number, v: number, w: number, h: number, mode: WinMode, shutter: number, timber: number, stone: boolean, r: () => number): void {
+  const x0 = u - w / 2, x1 = u + w / 2, y0 = v, y1 = v + h;
+  const fr = 0.11, pz = 0.1;
+  // glass
+  if (mode === 'lit' || mode === 'open') {
+    glow.quad([x0, y0, 0.03], [x1, y0, 0.03], [x1, y1, 0.03], [x0, y1, 0.03], 0xffffff);
+  } else {
+    k.surf('plain');
+    k.quad([x0, y0, 0.03], [x1, y0, 0.03], [x1, y1, 0.03], [x0, y1, 0.03], D.glassDark);
+  }
+  // frame
+  const fc = stone ? D.stoneLight : timber;
+  k.surf(stone ? 'stone' : 'wood');
+  k.box(x0 - fr, y1, 0, x1 + fr, y1 + fr * (stone ? 1.7 : 1), pz + (stone ? 0.03 : 0), fc, stone ? 0.95 : 1.1, 'z');
+  k.box(x0 - fr, y0, 0, x0, y1, pz, fc, 1, 'zyY');
+  k.box(x1, y0, 0, x1 + fr, y1, pz, fc, 1, 'zyY');
+  k.box(x0 - fr - 0.06, y0 - 0.12, 0, x1 + fr + 0.06, y0, pz + 0.08, fc, stone ? 0.95 : 1.15, 'z');
+  if (mode === 'lit' || mode === 'dark' || mode === 'open') {
+    // glazing bars
+    k.surf('wood');
+    k.box(u - 0.035, y0, 0.03, u + 0.035, y1, 0.07, timber, 1, 'zyY');
+    k.box(x0, v + h * 0.56 - 0.035, 0.03, x1, v + h * 0.56 + 0.035, 0.07, timber, 1, 'zxX');
+  }
+  k.surf('wood');
+  const sw = w / 2 + 0.02;
+  if (mode === 'shut') {
+    // closed shutters: two leaves with battens, a dark gap between
+    for (const s of [-1, 1]) {
+      const a = s < 0 ? x0 : u + 0.015, b = s < 0 ? u - 0.015 : x1;
+      k.box(a, y0, 0.03, b, y1, 0.085, shutter, 0.9 + r() * 0.2, 'z');
+      for (const t of [0.2, 0.78]) k.box(a, y0 + h * t - 0.045, 0.085, b, y0 + h * t + 0.045, 0.115, shutter, 0.7, 'z');
+    }
+  } else if (mode === 'board') {
+    // boarded up: rough planks nailed across
+    const n = 2 + (r() < 0.5 ? 1 : 0);
+    for (let i = 0; i < n; i++) {
+      const yy = y0 + h * ((i + 0.5) / n) + (r() - 0.5) * 0.08, tilt = (r() - 0.5) * 0.22;
+      k.beam([x0 - 0.2, yy - tilt, 0.1], [x1 + 0.2, yy + tilt, 0.1], 0.17, 0.05, D.woodPale, 0.75 + r() * 0.3);
+    }
+  } else if (mode === 'lit' || mode === 'dark') {
+    // open shutters folded back against the wall (sometimes one is missing or hangs)
+    for (const s of [-1, 1]) {
+      if (mode === 'dark' && r() < 0.35) continue;
+      const a = s < 0 ? x0 - fr - sw : x1 + fr, b = a + sw;
+      const hang = mode === 'dark' && r() < 0.4 ? s * 0.09 : 0;
+      k.beam([(a + b) / 2 + hang, y0 - 0.02, 0.06], [(a + b) / 2, y1 + 0.02, 0.06], sw, 0.055, shutter, 0.9 + r() * 0.2);
+      for (const t of [0.2, 0.78]) k.box(a, y0 + h * t - 0.045, 0.085, b, y0 + h * t + 0.045, 0.115, shutter, 0.7, 'z');
+    }
+  }
+}
+
+/** Plank door with frame, lintel, strap hinges and a ring. */
+function kDoor(k: Kit, u: number, v: number, w: number, h: number, timber: number, stone: boolean, mode: 'shut' | 'board' | 'ajar', r: () => number): void {
+  const x0 = u - w / 2, x1 = u + w / 2, y1 = v + h;
+  k.surf('wood');
+  const n = 4;
+  if (mode === 'ajar') {
+    k.surf('plain');
+    k.quad([x0, v, 0.02], [x1, v, 0.02], [x1, y1, 0.02], [x0, y1, 0.02], D.glassDark);
+    k.surf('wood');
+    k.at(x0, v, 0.03, -0.9, () => k.box(0, 0, 0, w * 0.92, h, 0.06, D.door, 0.9));
+  } else {
+    for (let i = 0; i < n; i++) {
+      const a = x0 + (w * i) / n, b = x0 + (w * (i + 1)) / n;
+      k.quad([a, v, 0.03], [b, v, 0.03], [b, y1, 0.03], [a, y1, 0.03], D.door, 0.82 + ((i * 7 + 3) % 4) * 0.1);
+    }
+    k.surf('metal');
+    for (const t of [0.2, 0.78]) k.box(x0, v + h * t - 0.05, 0.03, x0 + w * 0.72, v + h * t + 0.05, 0.06, D.iron, 1, 'z');
+    k.box(x1 - 0.2, v + h * 0.47, 0.03, x1 - 0.1, v + h * 0.57, 0.08, D.iron, 1.3, 'z');
+  }
+  const fc = stone ? D.stoneLight : timber;
+  k.surf(stone ? 'stone' : 'wood');
+  const fw = stone ? 0.24 : 0.19, pz = stone ? 0.14 : 0.11;
+  k.box(x0 - fw, v, 0, x0, y1, pz, fc, 1, 'zy');
+  k.box(x1, v, 0, x1 + fw, y1, pz, fc, 0.95, 'zy');
+  k.box(x0 - fw - 0.14, y1, 0, x1 + fw + 0.14, y1 + (stone ? 0.34 : 0.24), pz + 0.04, fc, stone ? 1.1 : 1.12, 'z');
+  if (mode === 'board') {
+    k.surf('wood');
+    k.beam([x0 - 0.25, v + h * 0.28, 0.16], [x1 + 0.25, v + h * 0.5, 0.16], 0.19, 0.05, D.woodPale, 0.8);
+    k.beam([x0 - 0.25, v + h * 0.8, 0.16], [x1 + 0.25, v + h * 0.62, 0.16], 0.19, 0.05, D.woodPale, 0.95);
+  }
+}
+
+/** Posts needed along a wall: the jambs of every opening plus fill posts so no bay is wider than maxBay. */
+function postPositions(L: number, ops: WallOpening[], maxBay: number): number[] {
+  const xs: number[] = [-L / 2, L / 2];
+  for (const o of ops) { xs.push(o.u - o.w / 2 - 0.1, o.u + o.w / 2 + 0.1); }
+  xs.sort((a, b) => a - b);
+  const out: number[] = [];
+  for (let i = 0; i < xs.length - 1; i++) {
+    const a = xs[i], b = xs[i + 1];
+    out.push(a);
+    const inside = ops.some((o) => a >= o.u - o.w / 2 - 0.11 && b <= o.u + o.w / 2 + 0.11);
+    if (inside) continue;
+    const n = Math.ceil((b - a) / maxBay);
+    for (let j = 1; j < n; j++) out.push(a + ((b - a) * j) / n);
+  }
+  out.push(L / 2);
+  return out;
+}
+
+/**
+ * Half-timbered wall: plaster bays in three value steps (some bare wattle where it fell off),
+ * a dark frame standing 7 cm proud, braces by seed. The frame's width reads at 360 lines.
+ */
+function kTimberWall(k: Kit, glow: Kit, L: number, y0: number, y1: number, ops: WallOpening[], st: { timber: number; plaster: number; shutter: number; decay: number; brace: number; seed: number }, r: () => number): void {
+  const T = 0.2, pz = 0.07;
+  const xs = postPositions(L, ops, 1.55);
+  const sillT = y0 + T, plateB = y1 - T;
+  const railY = y0 + 1.02;
+  for (let i = 0; i < xs.length - 1; i++) {
+    const a = xs[i], b = xs[i + 1];
+    if (b - a < 0.02) continue;
+    const op = ops.find((o) => a >= o.u - o.w / 2 - 0.11 && b <= o.u + o.w / 2 + 0.11);
+    // plaster (or bare wattle where the daub fell off)
+    const bare = r() < st.decay;
+    k.surf(bare ? 'wood' : 'plaster');
+    const f = bare ? 0.8 + r() * 0.25 : step3(r, 0.84, 1.1);
+    const col = bare ? D.wattle : st.plaster;
+    const mid = op && op.kind === 'door' ? plateB : railY;
+    k.quad([a, sillT, 0], [b, sillT, 0], [b, mid, 0], [a, mid, 0], col, f * (bare ? 1 : 0.9));
+    if (mid < plateB) {
+      const bare2 = bare && r() < 0.5;
+      k.surf(bare2 ? 'wood' : 'plaster');
+      k.quad([a, mid, 0], [b, mid, 0], [b, plateB, 0], [a, plateB, 0], bare2 ? D.wattle : st.plaster, bare2 ? f : step3(r, 0.9, 1.1));
+    }
+    k.surf('wood');
+    if (!op) {
+      // mid rail and braces
+      k.box(a, railY - 0.08, 0, b, railY + 0.08, pz, st.timber, 0.92 + r() * 0.2, 'zxX');
+      const w = b - a;
+      if (st.brace === 1 && (i === 0 || i === xs.length - 2) && w > 0.7) {
+        const up = i === 0 ? 1 : -1;
+        k.beam([up > 0 ? a + 0.06 : b - 0.06, sillT, pz / 2], [up > 0 ? b - 0.04 : a + 0.04, railY - 0.06, pz / 2], 0.16, pz, st.timber, 1.05);
+        k.beam([up > 0 ? a + 0.06 : b - 0.06, plateB, pz / 2], [up > 0 ? b - 0.04 : a + 0.04, railY + 0.06, pz / 2], 0.16, pz, st.timber, 0.95);
+      } else if (st.brace === 2 && w > 0.8 && r() < 0.7) {
+        k.beam([a + 0.05, sillT, pz / 2], [b - 0.05, railY - 0.06, pz / 2], 0.14, pz, st.timber, 1.05);
+        k.beam([b - 0.05, sillT, pz / 2 + 0.004], [a + 0.05, railY - 0.06, pz / 2 + 0.004], 0.14, pz, st.timber, 0.95);
+      } else if (st.brace === 3 && w > 0.7) {
+        const dir = (i % 2 ? 1 : -1);
+        k.beam([dir > 0 ? a + 0.05 : b - 0.05, railY + 0.07, pz / 2], [dir > 0 ? b - 0.05 : a + 0.05, plateB, pz / 2], 0.15, pz, st.timber, 1);
+      }
+    }
+  }
+  // posts (the corner ones are drawn by the caller as square corner posts)
+  k.surf('wood');
+  for (let i = 1; i < xs.length - 1; i++) {
+    const x = xs[i];
+    k.box(x - T / 2, sillT, 0, x + T / 2, plateB, pz, st.timber, 0.9 + r() * 0.22, 'zyY');
+  }
+  k.box(-L / 2, y0, 0, L / 2, sillT, pz + 0.02, st.timber, 1.05, 'z');
+  k.box(-L / 2, plateB, 0, L / 2, y1, pz + 0.02, st.timber, 0.95, 'z');
+  for (const o of ops) {
+    if (o.kind === 'win') kWindow(k, glow, o.u, y0 + o.v, o.w, o.h, o.mode, st.shutter, st.timber, false, r);
+    else kDoor(k, o.u, y0 + o.v, o.w, o.h, st.timber, false, o.mode === 'board' ? 'board' : o.mode === 'open' ? 'ajar' : 'shut', r);
+  }
+}
+
+/** Rubble stone wall: metre-sized worn patches in three steps, a few strong single stones standing proud. */
+function kStoneWall(k: Kit, glow: Kit, L: number, y0: number, y1: number, ops: WallOpening[], st: { timber: number; shutter: number; seed: number; base?: number }, r: () => number, accents = true): void {
+  const base = st.base ?? D.stone;
+  const nx = Math.max(1, Math.round(L / 1.15)), ny = Math.max(1, Math.round((y1 - y0) / 0.85));
+  k.surf('masonry');
+  for (let j = 0; j < ny; j++) {
+    const ya = y0 + ((y1 - y0) * j) / ny, yb = y0 + ((y1 - y0) * (j + 1)) / ny;
+    for (let i = 0; i < nx; i++) {
+      const a = -L / 2 + (L * i) / nx, b = -L / 2 + (L * (i + 1)) / nx;
+      const f = patch3(a + st.seed * 3.7, ya, st.seed * 1.3 + L, st.seed, 0.8, 1.15, 0.6);
+      k.quad([a, ya, 0], [b, ya, 0], [b, yb, 0], [a, yb, 0], base, f);
+    }
+  }
+  if (accents) {
+    k.surf('stone');
+    const n = Math.round((L * (y1 - y0)) / 2.6);
+    for (let i = 0; i < n; i++) {
+      const w = 0.42 + r() * 0.4, h = 0.24 + r() * 0.14;
+      const x = -L / 2 + 0.3 + r() * (L - 0.6 - w), y = y0 + 0.1 + r() * (y1 - y0 - h - 0.2);
+      if (ops.some((o) => x + w > o.u - o.w / 2 - 0.3 && x < o.u + o.w / 2 + 0.3 && y + h > y0 + o.v - 0.25 && y < y0 + o.v + o.h + 0.45)) continue;
+      k.box(x, y, 0, x + w, y + h, 0.045, r() < 0.55 ? D.stoneDark : D.stoneLight, r() < 0.5 ? 0.8 : 1.1, 'z');
+    }
+  }
+  for (const o of ops) {
+    if (o.kind === 'win') kWindow(k, glow, o.u, y0 + o.v, o.w, o.h, o.mode, st.shutter, st.timber, true, r);
+    else kDoor(k, o.u, y0 + o.v, o.w, o.h, st.timber, true, o.mode === 'board' ? 'board' : o.mode === 'open' ? 'ajar' : 'shut', r);
+  }
+}
+
+/** Matrix of wall `face` of a W × D box centred on (cx, cz): 0 front (+z), 1 right (+x), 2 back, 3 left. */
+function wallM(face: number, W: number, Dp: number, cx = 0, cz = 0): THREE.Matrix4 {
+  const m = new THREE.Matrix4();
+  if (face === 0) return m.setPosition(cx, 0, cz + Dp / 2);
+  if (face === 1) return m.makeRotationY(Math.PI / 2).setPosition(cx + W / 2, 0, cz);
+  if (face === 2) return m.makeRotationY(Math.PI).setPosition(cx, 0, cz - Dp / 2);
+  return m.makeRotationY(-Math.PI / 2).setPosition(cx - W / 2, 0, cz);
+}
+
+interface RoofOpts {
+  kind: RoofKind;
+  pitch: number;
+  ov: number;
+  rake: number;
+  seed: number;
+  moss: number;
+  holes: number;
+  finial: boolean;
+  timber: number;
+  /** skip the roof skin between these fractions of the length (burnt / collapsed part) */
+  gap?: [number, number];
+}
+
+/**
+ * Gable roof in a frame whose x runs along the ridge: stepped courses with per-cell value steps,
+ * a thick eave edge, dark soffit with rafter tails, bargeboards (crossed into horns by `finial`).
+ * Returns the ridge height.
+ */
+function kGableRoof(k: Kit, La: number, S: number, yT: number, o: RoofOpts, r: () => number): number {
+  const R = ROOF[o.kind];
+  const tan = Math.tan(o.pitch);
+  const hR = yT + (S / 2) * tan;
+  const half = S / 2 + o.ov;
+  const X0 = -La / 2 - o.rake, X1 = La / 2 + o.rake;
+  const nu = Math.max(3, Math.round((X1 - X0) / 1.0));
+  const sl = half / Math.cos(o.pitch);
+  const nv = Math.max(3, Math.round(sl / (o.kind === 'thatch' ? 0.62 : 0.5)));
+  const th = R.th, lift = R.lift;
+  const plane = (dz: number) => hR - dz * tan;
+  // eave line: droops a little differently along its length, so the edge is never ruler-straight
+  const eaveAmp = o.kind === 'thatch' ? 0.24 : 0.1;
+  const eaveAt = (x: number) => (noise3(x * 0.8 + o.seed * 1.9, o.seed * 0.7, 2.2, o.seed + 3) - 0.5) * eaveAmp;
+  const cw = (X1 - X0) / nu;
+  for (const sg of [1, -1]) {
+    for (let j = 0; j < nv; j++) {
+      const d0 = (half * j) / nv, d1 = (half * (j + 1)) / nv;
+      const stag = j % 2 ? 0.5 : 0;
+      for (let i = 0; i <= nu; i++) {
+        const xa = Math.max(X0, X0 + cw * (i - stag)), xb = Math.min(X1, X0 + cw * (i + 1 - stag));
+        if (xb - xa < 0.04) continue;
+        const fr = ((xa + xb) / 2 - X0) / (X1 - X0);
+        if (o.gap && fr > o.gap[0] && fr < o.gap[1]) continue;
+        const last = j === nv - 1;
+        const ea = last ? eaveAt(xa) : 0, eb = last ? eaveAt(xb) : 0;
+        const ya0 = plane(d0) + th, yb1a = plane(d1 + ea) + th + lift, yb1b = plane(d1 + eb) + th + lift;
+        // tone: weathered pale at the ridge, damp and dark at the eaves; small clusters of odd
+        // shingles; moss creeping up from the eaves, more on the shaded side; holes
+        const low = nv > 1 ? j / (nv - 1) : 0;
+        const n = noise3(xa * 1.3 + o.seed, j * 1.7 + sg * 5.3, o.seed * 0.37, o.seed);
+        const m = noise3(xa * 0.7 + 9, j * 0.9, sg * 3.1 + o.seed, o.seed + 5);
+        let hex = R.base, f = 1.1 - 0.24 * low;
+        if (n < 0.3) hex = R.dark; else if (n > 0.72) hex = R.light;
+        if (low > 0.5 && m > 0.76 - o.moss - (sg < 0 ? 0.06 : 0) - low * 0.06) { hex = m > 0.82 ? D.mossDark : D.moss; f = 1; }
+        const hole = o.holes > 0 && noise3(xa * 0.9 + 3, j * 0.9 + sg, o.seed * 1.7, o.seed + 9) < o.holes;
+        k.surf(R.surf);
+        if (hole) { k.surf('plain'); hex = D.soot; f = 0.6; }
+        f *= 0.95 + r() * 0.1;
+        const A: V3 = [xa, ya0, sg * d0], B: V3 = [xb, ya0, sg * d0];
+        const C: V3 = [xb, yb1b, sg * (d1 + eb)], E: V3 = [xa, yb1a, sg * (d1 + ea)];
+        k.quadTo(A, B, C, E, [0, 1, sg * 0.5], hex, f);
+        // the step down to the next course (or the thick eave edge)
+        const drop = last ? th + lift : lift;
+        const C2: V3 = [xb, yb1b - drop, sg * (d1 + eb)], E2: V3 = [xa, yb1a - drop, sg * (d1 + ea)];
+        if (last) k.quadTo(E, C, C2, E2, [0, 0, sg], R.edge, 0.9 + r() * 0.2);
+        else k.quadTo(E, C, C2, E2, [0, 0, sg], hex, 0.55);
+      }
+    }
+    // soffit + rafter tails
+    k.surf('wood');
+    const yE = plane(half), yW = plane(S / 2 - 0.06);
+    k.quadTo([X0, yE, sg * half], [X1, yE, sg * half], [X1, yW, sg * (S / 2 - 0.06)], [X0, yW, sg * (S / 2 - 0.06)], [0, -1, 0], o.timber, 0.75);
+    const nr = Math.max(2, Math.round(La / 1.25));
+    for (let i = 0; i <= nr; i++) {
+      const x = -La / 2 + 0.12 + ((La - 0.24) * i) / nr;
+      k.beam([x, plane(S / 2 - 0.2) - 0.09, sg * (S / 2 - 0.2)], [x, plane(half - 0.04) - 0.09, sg * (half - 0.04)], 0.13, 0.16, o.timber, 1.1, [0, 1, 0]);
+    }
+  }
+  // gable ends: the roof's cut edge, the underside of the rake, bargeboards
+  for (const sx of [-1, 1]) {
+    const x = sx < 0 ? X0 : X1, xw = sx * (La / 2);
+    for (const sg of [1, -1]) {
+      k.surf(R.surf);
+      k.quadTo([x, hR + th + lift, 0], [x, plane(half) + th + lift, sg * half], [x, plane(half), sg * half], [x, hR, 0], [sx, 0, 0], R.edge, o.kind === 'thatch' ? 0.95 : 0.8);
+      k.surf('wood');
+      k.quadTo([xw, hR, 0], [x, hR, 0], [x, plane(half), sg * half], [xw, plane(half), sg * half], [0, -1, 0], o.timber, 0.7);
+      // bargeboard hangs just under the edge; with `finial` it runs past the ridge and crosses its twin
+      const ext = o.finial ? 0.75 : 0.0;
+      const top: V3 = [x + sx * 0.03, hR + ext * tan - 0.1, -sg * ext];
+      const bot: V3 = [x + sx * 0.03, plane(half + 0.08) - 0.1, sg * (half + 0.08)];
+      k.beam(top, bot, 0.07, 0.24, o.timber, sg > 0 ? 1.1 : 0.95, [0, 1, 0]);
+    }
+  }
+  // ridge cap
+  const capW = o.kind === 'thatch' ? 0.48 : 0.26, capL = o.kind === 'thatch' ? 0.13 : 0.08;
+  k.surf(R.surf);
+  for (let i = 0; i < nu; i++) {
+    const fr = (i + 0.5) / nu;
+    if (o.gap && fr > o.gap[0] && fr < o.gap[1]) continue;
+    const xa = X0 + ((X1 - X0) * i) / nu, xb = X0 + ((X1 - X0) * (i + 1)) / nu;
+    const f = 0.9 + r() * 0.2;
+    const hex = o.kind === 'thatch' ? (r() < 0.4 ? D.mossDark : R.dark) : o.kind === 'slate' ? D.stoneDark : R.dark;
+    for (const sg of [1, -1]) {
+      k.quadTo([xa, hR + th + capL, 0], [xb, hR + th + capL, 0], [xb, plane(capW) + th + capL + 0.03, sg * capW], [xa, plane(capW) + th + capL + 0.03, sg * capW], [0, 1, sg * 0.5], hex, f);
+      k.quadTo([xa, plane(capW) + th + capL + 0.03, sg * capW], [xb, plane(capW) + th + capL + 0.03, sg * capW], [xb, plane(capW) + th, sg * capW], [xa, plane(capW) + th, sg * capW], [0, 0, sg], hex, 0.6);
+    }
+  }
+  for (const sx of [-1, 1]) {
+    const x = sx < 0 ? X0 : X1;
+    k.triTo([x, hR + th + capL, 0], [x, plane(capW) + th, capW], [x, plane(capW) + th, -capW], [sx, 0, 0], R.dark, 0.8);
+  }
+  return hR;
+}
+
+/** Gable wall (triangle above the wall plate), drawn in a wall frame: half-timbered or planked. */
+function kGable(k: Kit, glow: Kit, S: number, yT: number, hR: number, st: { timber: number; plaster: number; shutter: number; planked: boolean; loft: WinMode | null; decay: number }, r: () => number): void {
+  const hh = hR - yT;
+  const top = (u: number) => hR - (Math.abs(u) / (S / 2)) * hh;
+  if (st.planked) {
+    k.surf('wood');
+    const n = Math.max(4, Math.round(S / 0.42));
+    for (let i = 0; i < n; i++) {
+      const a = -S / 2 + (S * i) / n, b = -S / 2 + (S * (i + 1)) / n;
+      const f = 0.8 + ((i * 5 + 2) % 4) * 0.11;
+      if (a < 0 && b > 0) {
+        k.quad([a, yT, 0], [0, yT, 0], [0, top(0), 0], [a, top(a), 0], D.woodDark, f);
+        k.quad([0, yT, 0], [b, yT, 0], [b, top(b), 0], [0, top(0), 0], D.woodDark, f);
+      } else k.quad([a, yT, 0], [b, yT, 0], [b, top(b), 0], [a, top(a), 0], D.woodDark, f);
+    }
+  } else {
+    k.surf('plaster');
+    const f1 = step3(r, 0.86, 1.08), f2 = step3(r, 0.86, 1.08);
+    k.tri([-S / 2, yT, 0], [0, yT, 0], [0, hR, 0], st.plaster, f1);
+    k.tri([0, yT, 0], [S / 2, yT, 0], [0, hR, 0], st.plaster, f2);
+    k.surf('wood');
+    const pz = 0.07;
+    k.box(-0.1, yT, 0, 0.1, hR - 0.25, pz, st.timber, 1, 'zyY');
+    const cy = yT + hh * 0.45, cu = (S / 2) * (1 - 0.45) - 0.1;
+    k.box(-cu, cy - 0.08, 0, cu, cy + 0.08, pz, st.timber, 1.08, 'z');
+    for (const s of [-1, 1]) {
+      k.beam([s * (S / 4 + 0.1), yT + 0.1, pz / 2], [s * 0.14, cy - 0.1, pz / 2], 0.15, pz, st.timber, 0.95);
+    }
+  }
+  // principal rafters along the roof line and the tie beam under the triangle
+  k.surf('wood');
+  for (const s of [-1, 1]) k.beam([s * (S / 2), yT + 0.02, 0.045], [0, hR - 0.04, 0.045], 0.22, 0.09, st.timber, s > 0 ? 1.08 : 0.94);
+  k.box(-S / 2, yT - 0.12, 0, S / 2, yT + 0.12, 0.1, st.timber, 1, 'z');
+  if (st.loft && hh > 1.9) kWindow(k, glow, 0, yT + 0.42, 0.62, 0.72, st.loft, st.shutter, st.timber, false, r);
+}
+
+/** Stone chimney stack: wide base, a shoulder, a leaning stack, a corbelled cap and two pots. */
+function kChimney(k: Kit, x: number, z: number, yBase: number, yShoulder: number, yTop: number, w: number, d: number, r: () => number, external: boolean): V3 {
+  const lx = (r() - 0.5) * 0.16, lz = (r() - 0.5) * 0.12;
+  k.surf('masonry');
+  const sw = w * 0.62, sd = d * (external ? 0.8 : 1);
+  if (external) {
+    const nb = Math.max(1, Math.round((yShoulder - Math.max(0, yBase)) / 1.2));
+    k.box(x - w / 2, yBase, z - d / 2, x + w / 2, 0.02, z + d / 2, D.stoneDark, 1, 'yY');
+    for (let i = 0; i < nb; i++) {
+      const a = 0.02 + ((yShoulder - 0.02) * i) / nb, b = 0.02 + ((yShoulder - 0.02) * (i + 1)) / nb;
+      k.box(x - w / 2, a, z - d / 2, x + w / 2, b, z + d / 2, D.stone, step3(r, 0.72, 1.05), 'yY');
+    }
+    k.taper(x, yShoulder, z, w, d, sw, sd, 0.55, D.stoneDark, 1.05, 0, 0, 'b');
+    yShoulder += 0.55;
+  }
+  const n = Math.max(2, Math.round((yTop - yShoulder) / 1.0));
+  for (let i = 0; i < n; i++) {
+    const t0 = i / n, t1 = (i + 1) / n;
+    const y0 = yShoulder + (yTop - yShoulder) * t0, y1 = yShoulder + (yTop - yShoulder) * t1;
+    const soot = t1 > 0.75 ? 0.6 : 1;
+    k.hexa(
+      [[x - sw / 2 + lx * t0, y0, z - sd / 2 + lz * t0], [x + sw / 2 + lx * t0, y0, z - sd / 2 + lz * t0], [x + sw / 2 + lx * t0, y0, z + sd / 2 + lz * t0], [x - sw / 2 + lx * t0, y0, z + sd / 2 + lz * t0]],
+      [[x - sw / 2 + lx * t1, y1, z - sd / 2 + lz * t1], [x + sw / 2 + lx * t1, y1, z - sd / 2 + lz * t1], [x + sw / 2 + lx * t1, y1, z + sd / 2 + lz * t1], [x - sw / 2 + lx * t1, y1, z + sd / 2 + lz * t1]],
+      D.stone, step3(r, 0.72, 1.05) * soot, 'bt');
+  }
+  const cx = x + lx, cz = z + lz;
+  k.surf('stone');
+  k.box(cx - sw / 2 - 0.09, yTop, cz - sd / 2 - 0.09, cx + sw / 2 + 0.09, yTop + 0.18, cz + sd / 2 + 0.09, D.stoneDark, 0.8);
+  k.surf('plain');
+  for (const s of [-1, 1]) k.taper(cx + s * sw * 0.22, yTop + 0.18, cz, 0.2, 0.2, 0.16, 0.16, 0.3, D.soot, 1.5, 0, 0, 'b');
+  return [cx, yTop + 0.5, cz];
+}
+
+// ------------------------------------------------------------------ houses
+
+interface HouseOpts {
+  seed: number;
+  w: number;
+  d: number;
+  storeys: 1 | 2;
+  ground: 'stone' | 'timber';
+  roof: RoofKind;
+  /** the ridge runs front to back, so a gable stands over the door */
+  gableFront: boolean;
+  /** how far the upper floor hangs over the front */
+  jetty: number;
+  chimney: 'gable' | 'ridge' | 'none';
+  /** open woodshed against a gable end */
+  leanTo: boolean;
+  dormer: boolean;
+  /** bargeboards crossed into horns over the gables */
+  finial: boolean;
+  sign: '' | SignKind;
+  state: 'lived' | 'abandoned';
+  /** share of windows with light behind them */
+  lit: number;
+  shutter: number;
+  plaster: number;
+  clutter: number;
+  doorW?: number;
+}
+
+/** Evenly spread centres of n slots along a wall of length L. */
+function slots(L: number, n: number): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) out.push(-L / 2 + (L * (i + 0.5)) / n);
+  return out;
+}
+
+/** Ivy: a ragged cluster of leaf facets creeping up a wall (wall frame). */
+function kIvy(k: Kit, u: number, v: number, w: number, h: number, r: () => number): void {
+  k.surf('foliage');
+  const n = Math.round(w * h * 5);
+  for (let i = 0; i < n; i++) {
+    const t = r();
+    const x = u + (r() - 0.5) * w * (1 - t * 0.6), y = v + t * h;
+    const s = 0.16 + r() * 0.2, z = 0.09 + r() * 0.06;
+    k.quad([x - s, y, z], [x, y - s * 0.8, z + 0.03], [x + s, y, z], [x, y + s * 0.8, z - 0.02], r() < 0.5 ? D.moss : D.mossDark, 0.85 + r() * 0.4);
+  }
+}
+
+function buildHouse(o: HouseOpts): Built {
+  const r = rng(o.seed * 101 + 13);
+  const k = new Kit(), glow = new Kit();
+  k.link(glow);
+  const W = o.w, Dp = o.d;
+  const stone = o.ground === 'stone';
+  const PL = 0.25, H1 = stone ? 2.6 : 2.45, H2 = o.storeys > 1 ? 2.3 : 0;
+  const y1 = PL + H1, yT = y1 + H2;
+  const timber = pick(r, D.timber);
+  const dead = o.state === 'abandoned';
+  const st = { timber, plaster: o.plaster, shutter: o.shutter, decay: dead ? 0.28 : 0.02, brace: 1 + Math.floor(r() * 3), seed: o.seed };
+  const boxes: LocalBox[] = [{ x: 0, z: 0, w: W + 0.3, d: Dp + 0.3 }];
+  const mode = (): WinMode => (dead ? (r() < 0.55 ? 'board' : 'dark') : r() < o.lit ? 'lit' : 'shut');
+  const gs = o.seed;
+  const grime = (x: number, y: number, z: number) => (1 - 0.36 * (1 - smoothstep(0.1, 1.9, y))) * (1 - 0.2 * smoothstep(0.5, 0.72, noise3(x * 0.9 + 4, y * 0.55, z * 0.9, gs)));
+  k.shadeFn = grime;
+
+  // roof frame decides where chimney and lean-to go, so settle it first
+  const jet = o.storeys > 1 ? o.jetty : 0;
+  const js = o.storeys > 1 && jet > 0 && r() < 0.45 ? 0.16 : 0;
+  const W2 = W + js * 2, D2 = Dp + jet, zc = jet / 2;
+  const ridgeX = !o.gableFront;
+  const La = ridgeX ? W2 : D2, S = ridgeX ? D2 : W2;
+  const chimEnd = r() < 0.5 ? 1 : -1; // roof-frame x end that carries the gable chimney
+  const chimGable = o.chimney === 'gable' && ridgeX;
+  const leanEnd = ridgeX ? -chimEnd : 1;
+  // which world faces are taken by chimney / lean-to (no windows there)
+  const faceOfEnd = (sx: number) => (ridgeX ? (sx > 0 ? 1 : 3) : sx > 0 ? 2 : 0);
+  const blocked = new Set<number>();
+  if (chimGable) blocked.add(faceOfEnd(chimEnd));
+  if (o.leanTo) blocked.add(faceOfEnd(leanEnd));
+
+  // ---- plinth: deep enough to meet sloping ground
+  k.surf('masonry');
+  k.box(-W / 2 - 0.1, -1.7, -Dp / 2 - 0.1, W / 2 + 0.1, PL, Dp / 2 + 0.1, D.stoneDark, 1, 'y');
+  k.surf('stone');
+  for (let f = 0; f < 4; f++) {
+    const L = (f % 2 ? Dp : W) + 0.2;
+    k.push(wallM(f, W + 0.2, Dp + 0.2));
+    for (let i = 0; i < L / 2.2; i++) {
+      const x = -L / 2 + 0.2 + r() * (L - 1.1);
+      k.box(x, -0.25 - r() * 0.3, 0, x + 0.45 + r() * 0.35, PL - 0.03, 0.04, r() < 0.5 ? D.stone : D.stoneLight, 0.9 + r() * 0.3, 'z');
+    }
+    k.pop();
+  }
+
+  // ---- ground floor
+  const frontSlots = slots(W - 0.7, W >= 6.5 ? 3 : 2);
+  const doorSlot = o.gableFront ? (r() < 0.5 ? 0 : frontSlots.length - 1) : Math.floor(r() * frontSlots.length);
+  const doorU = frontSlots[doorSlot] + (r() - 0.5) * 0.3;
+  const doorW = o.doorW ?? 1.0;
+  const winW = stone ? 0.66 : 0.82, winH = stone ? 0.85 : 0.98, winV = stone ? 1.08 : 1.0;
+  const groundOps = (f: number): WallOpening[] => {
+    const ops: WallOpening[] = [];
+    if (f === 0) {
+      ops.push({ u: doorU, w: doorW, v: 0, h: 2.02, kind: 'door', mode: dead ? (r() < 0.6 ? 'board' : 'open') : 'shut' });
+      frontSlots.forEach((u, i) => { if (i !== doorSlot) ops.push({ u, w: winW, v: winV, h: winH, kind: 'win', mode: mode() }); });
+    } else if (!blocked.has(f)) {
+      const L = f % 2 ? Dp : W;
+      const n = f === 2 ? (W >= 6.5 ? 2 : 1) : 1;
+      for (const u of slots(L - 0.8, n)) if (r() < 0.85) ops.push({ u, w: winW, v: winV, h: winH, kind: 'win', mode: f === 2 && !dead && r() < 0.5 ? 'shut' : mode() });
+    }
+    return ops;
+  };
+  for (let f = 0; f < 4; f++) {
+    const L = f % 2 ? Dp : W;
+    k.push(wallM(f, W, Dp));
+    if (stone) kStoneWall(k, glow, L, PL, y1, groundOps(f), st, r);
+    else kTimberWall(k, glow, L, PL, y1, groundOps(f), st, r);
+    k.pop();
+  }
+  // corners: square posts on timber floors, long-and-short quoins on stone
+  const corners = (Wc: number, Dc: number, cz: number, ya: number, yb: number, isStone: boolean) => {
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      const x = sx * Wc / 2, z = cz + sz * Dc / 2;
+      if (isStone) {
+        k.surf('stone');
+        const n = Math.round((yb - ya) / 0.43);
+        for (let i = 0; i < n; i++) {
+          const a = ya + ((yb - ya) * i) / n, b = ya + ((yb - ya) * (i + 1)) / n;
+          const lx = i % 2 ? 0.5 : 0.28, lz = i % 2 ? 0.28 : 0.5;
+          k.box(Math.min(x + sx * 0.05, x - sx * lx), a, Math.min(z + sz * 0.05, z - sz * lz), Math.max(x + sx * 0.05, x - sx * lx), b - 0.03, Math.max(z + sz * 0.05, z - sz * lz), i % 3 === 1 ? D.stoneDark : D.stoneLight, 0.85 + r() * 0.2, 'y');
+        }
+      } else {
+        k.surf('wood');
+        k.box(Math.min(x + sx * 0.075, x - sx * 0.17), ya, Math.min(z + sz * 0.075, z - sz * 0.17), Math.max(x + sx * 0.075, x - sx * 0.17), yb, Math.max(z + sz * 0.075, z - sz * 0.17), timber, 1.02, 'yY');
+      }
+    }
+  };
+  corners(W, Dp, 0, PL, y1, stone);
+  // threshold slab and two steps that only show where the ground falls away from the door
+  k.surf('stone');
+  k.box(doorU - doorW / 2 - 0.35, -0.3, Dp / 2, doorU + doorW / 2 + 0.35, PL - 0.02, Dp / 2 + 0.55, D.stoneLight, 0.9, 'z');
+  k.box(doorU - doorW / 2 - 0.5, -0.9, Dp / 2 + 0.55, doorU + doorW / 2 + 0.5, 0.02, Dp / 2 + 0.95, D.stone, 0.95, 'z');
+  k.box(doorU - doorW / 2 - 0.6, -1.7, Dp / 2 + 0.95, doorU + doorW / 2 + 0.6, -0.2, Dp / 2 + 1.35, D.stoneDark, 1, 'z');
+
+  // ---- upper floor on a bressummer, jettied over the front (and sometimes the sides)
+  if (o.storeys > 1) {
+    k.surf('wood');
+    k.box(-W2 / 2 - 0.07, y1 - 0.16, -Dp / 2 - 0.07, W2 / 2 + 0.07, y1 + 0.1, Dp / 2 + jet + 0.07, timber, 1.0, 'Y');
+    if (jet > 0.05) {
+      const nj = Math.max(2, Math.round(W / 0.95));
+      for (let i = 0; i <= nj; i++) {
+        const x = -W / 2 + 0.12 + ((W - 0.24) * i) / nj;
+        k.box(x - 0.08, y1 - 0.33, Dp / 2 - 0.02, x + 0.08, y1 - 0.16, Dp / 2 + jet + 0.12, timber, 1.15, 'zY');
+      }
+      const bx = [-W / 2 + 0.14, W / 2 - 0.14, doorU - doorW / 2 - 0.42, doorU + doorW / 2 + 0.42];
+      for (const x of bx) {
+        if (Math.abs(x) > W / 2 - 0.1) continue;
+        k.beam([x, y1 - 1.0, Dp / 2 + 0.07], [x, y1 - 0.3, Dp / 2 + jet - 0.02], 0.13, 0.14, timber, 0.95, [1, 0, 0]);
+      }
+    }
+    const upOps = (f: number): WallOpening[] => {
+      const ops: WallOpening[] = [];
+      const L = f % 2 ? D2 : W2;
+      if (blocked.has(f) && chimGable && f === faceOfEnd(chimEnd)) return ops;
+      const n = f === 0 ? (W2 >= 6.5 ? 3 : 2) : f === 2 ? (W2 >= 6.5 ? 2 : 1) : 1;
+      for (const u of slots(L - 0.8, n)) if (f === 0 || r() < 0.8) ops.push({ u, w: 0.8, v: 0.92, h: 0.95, kind: 'win', mode: mode() });
+      return ops;
+    };
+    for (let f = 0; f < 4; f++) {
+      k.push(wallM(f, W2, D2, 0, zc));
+      kTimberWall(k, glow, f % 2 ? D2 : W2, y1 + 0.1, yT, upOps(f), st, r);
+      k.pop();
+    }
+    corners(W2, D2, zc, y1 + 0.1, yT, false);
+  }
+
+  // ---- roof, gables, chimney, lean-to (in the roof frame: x along the ridge)
+  const pitch = o.roof === 'thatch' ? range(r, 0.88, 0.98) : range(r, 0.78, 0.88);
+  const ro: RoofOpts = {
+    kind: o.roof, pitch, ov: o.roof === 'thatch' ? 0.55 : 0.45, rake: 0.42, seed: o.seed,
+    moss: dead ? 0.35 : 0.05 + r() * 0.15, holes: dead ? 0.24 : 0, finial: o.finial, timber,
+  };
+  let hR = yT;
+  const smoke: { p: V3 | null } = { p: null };
+  const roofRot = ridgeX ? 0 : Math.PI / 2;
+  const toWorld = (lx: number, lz: number): [number, number] => (ridgeX ? [lx, zc + lz] : [lz, zc - lx]);
+  k.at(0, 0, zc, roofRot, () => {
+    k.shadeFn = null;
+    hR = kGableRoof(k, La, S, yT, ro, r);
+    k.shadeFn = grime;
+    const planked = r() < 0.4;
+    for (const sx of [-1, 1]) {
+      const isFront = !ridgeX && sx < 0;
+      const loft: WinMode | null = (chimGable && sx === chimEnd) ? null : (dead ? 'dark' : r() < (isFront ? 0.8 : 0.45) ? (r() < o.lit ? 'lit' : 'shut') : null);
+      k.at(sx * La / 2, 0, 0, sx * Math.PI / 2, () => kGable(k, glow, S, yT, hR, { timber, plaster: o.plaster, shutter: o.shutter, planked, loft, decay: st.decay }, r));
+    }
+    // chimney
+    if (o.chimney !== 'none') {
+      if (chimGable) {
+        const cz = (r() < 0.5 ? -1 : 1) * S * 0.17;
+        const cw = 1.25, cd = 0.75;
+        // drawn in a frame turned so its width runs along the gable wall
+        const cx = chimEnd * (La / 2 + cd / 2 - 0.04);
+        k.at(cx, 0, cz, Math.PI / 2, () => { smoke.p = kChimney(k, 0, 0, -1.7, yT - 0.5, hR + 0.85, cw, cd, r, true); });
+        if (smoke.p) { const s: V3 = smoke.p; const [wx2, wz2] = toWorld(cx + s[2], cz - s[0]); smoke.p = [wx2, s[1], wz2]; }
+        const [wx, wz] = toWorld(cx, cz);
+        boxes.push(ridgeX ? { x: wx, z: wz, w: cd + 0.1, d: cw + 0.1 } : { x: wx, z: wz, w: cw + 0.1, d: cd + 0.1 });
+      } else {
+        const cx = (r() < 0.5 ? -1 : 1) * La * range(r, 0.12, 0.28), cz = (r() - 0.5) * 0.5;
+        const s = kChimney(k, cx, cz, yT - 0.4, yT - 0.4, hR + 0.95, 1.25, 0.8, r, false);
+        const [wx, wz] = toWorld(s[0], s[2]);
+        smoke.p = [wx, s[1], wz];
+      }
+    }
+    // open woodshed against the other gable end
+    if (o.leanTo) {
+      const sx = leanEnd;
+      const LD = 1.9, Ll = Math.min(S - 0.9, 3.8), lz0 = (r() - 0.5) * (S - 0.9 - Ll);
+      const yIn = PL + 2.3, yOut = PL + 1.62;
+      k.at(sx * La / 2, 0, lz0, sx * Math.PI / 2, () => {
+        // frame here: x along the house wall, z outward
+        k.surf('wood');
+        for (const s of [-1, 1]) {
+          k.box(s * (Ll / 2) - 0.09, -0.6, LD - 0.2, s * (Ll / 2) + 0.09, yOut, LD - 0.02, timber, 1.05, 'y');
+          // side wall: planks with gaps, taller toward the house
+          const np = 5;
+          for (let i = 0; i < np; i++) {
+            const z0 = 0.05 + ((LD - 0.3) * i) / np, z1 = 0.05 + ((LD - 0.3) * (i + 0.86)) / np;
+            const top = yIn - 0.25 - ((yIn - yOut) * (i + 0.5)) / np - (r() < 0.25 ? 0.5 : 0);
+            k.box(s * (Ll / 2) - 0.03, -0.3, z0, s * (Ll / 2) + 0.03, top, z1, D.woodDark, 0.8 + ((i * 3 + 1) % 4) * 0.12, 'y');
+          }
+        }
+        k.box(-Ll / 2 - 0.12, yOut - 0.02, LD - 0.22, Ll / 2 + 0.12, yOut + 0.14, LD - 0.02, timber, 0.95);
+        // roof: three courses of planks/thatch
+        const R = ROOF[o.roof === 'slate' ? 'shingle' : o.roof];
+        k.shadeFn = null;
+        k.surf(R.surf);
+        const nc = 3, nx = Math.max(2, Math.round(Ll / 1.0));
+        for (let j = 0; j < nc; j++) for (let i = 0; i < nx; i++) {
+          const xa = -Ll / 2 - 0.25 + ((Ll + 0.5) * i) / nx, xb = -Ll / 2 - 0.25 + ((Ll + 0.5) * (i + 1)) / nx;
+          const z0 = ((LD + 0.35) * j) / nc, z1 = ((LD + 0.35) * (j + 1)) / nc;
+          const ya = yIn + 0.16 - ((yIn - yOut) * z0) / LD, yb = yIn + 0.16 - ((yIn - yOut) * z1) / LD + 0.07;
+          const n = noise3(xa * 0.6 + o.seed, j * 0.8, 3.3, o.seed + 2);
+          const hex = n < 0.38 ? R.dark : n > 0.66 ? R.light : R.base;
+          k.quad([xa, ya, z0], [xa, yb, z1], [xb, yb, z1], [xb, ya, z0], hex, 0.92 + r() * 0.16);
+          k.quad([xa, yb, z1], [xa, yb - (j === nc - 1 ? 0.2 : 0.07), z1], [xb, yb - (j === nc - 1 ? 0.2 : 0.07), z1], [xb, yb, z1], j === nc - 1 ? R.edge : hex, j === nc - 1 ? 0.9 : 0.55);
+        }
+        k.surf('wood');
+        k.quadTo([-Ll / 2 - 0.25, yIn + 0.14, 0], [Ll / 2 + 0.25, yIn + 0.14, 0], [Ll / 2 + 0.25, yOut - 0.1, LD + 0.35], [-Ll / 2 - 0.25, yOut - 0.1, LD + 0.35], [0, -1, 0], timber, 0.7);
+        k.shadeFn = grime;
+        // what is kept dry in there
+        if (!dead) kLogPile(k, 0, 0, 0.5, Ll - 0.5, 4, 0, r, 0.6);
+        else { kCrate(k, -Ll / 4, 0, 0.7, 0.7, 0.3); }
+      });
+      const [wx, wz] = toWorld(sx * (La / 2 + LD / 2), lz0);
+      boxes.push(ridgeX ? { x: wx, z: wz, w: LD, d: Ll + 0.2 } : { x: wx, z: wz, w: Ll + 0.2, d: LD });
+    }
+    // dormer on the front slope
+    if (o.dormer && ridgeX) {
+      const tan = Math.tan(pitch);
+      const plane = (dz: number) => hR - dz * tan;
+      const xd = (r() < 0.5 ? -1 : 1) * La * 0.2, dw = 1.25, zf = S / 2 - 0.2;
+      const yb = plane(zf), yt = yb + 1.0, yr = yt + 0.62;
+      const zr = (hR - yr) / tan, ze = (hR - yt) / tan;
+      k.surf('plaster');
+      k.quad([xd - dw / 2, yb, zf], [xd + dw / 2, yb, zf], [xd + dw / 2, yt, zf], [xd - dw / 2, yt, zf], o.plaster, 0.95);
+      k.tri([xd - dw / 2, yt, zf], [xd + dw / 2, yt, zf], [xd, yr, zf], o.plaster, 0.9);
+      for (const s of [-1, 1]) k.triTo([xd + s * dw / 2, yb, zf], [xd + s * dw / 2, yt, zf], [xd + s * dw / 2, yt, ze], [s, 0, 0], o.plaster, 0.85);
+      k.surf('wood');
+      for (const s of [-1, 1]) {
+        k.box(xd + s * dw / 2 - 0.09, yb, zf, xd + s * dw / 2 + 0.09, yt, zf + 0.07, timber, 1, 'z');
+        k.beam([xd + s * (dw / 2 + 0.14), yt - 0.14, zf + 0.2], [xd, yr + 0.02, zf + 0.2], 0.07, 0.2, timber, 1.05, [0, 1, 0]);
+      }
+      const R = ROOF[o.roof];
+      k.surf(R.surf);
+      k.shadeFn = null;
+      for (const s of [-1, 1]) {
+        const ex = xd + s * (dw / 2 + 0.2), ey = yt - 0.2 + 0.08, ezb = (hR - (yt - 0.2)) / tan;
+        k.quadTo([xd, yr + 0.08, zf + 0.26], [xd, yr + 0.08, zr], [ex, ey, ezb], [ex, ey, zf + 0.26], [s, 1, 0], s > 0 ? R.base : R.dark, 1);
+        k.quadTo([xd, yr + 0.08, zf + 0.26], [ex, ey, zf + 0.26], [ex, ey - R.th - 0.05, zf + 0.26], [xd, yr - R.th + 0.03, zf + 0.26], [0, 0, 1], R.edge, 0.9);
+      }
+      k.shadeFn = grime;
+      k.at(xd, 0, zf, 0, () => kWindow(k, glow, 0, yb + 0.14, 0.6, 0.66, dead ? 'dark' : r() < 0.75 ? 'lit' : 'shut', o.shutter, timber, false, r));
+    }
+  });
+
+  // ---- sign over the door
+  if (o.sign) {
+    const sy = o.storeys > 1 ? y1 + 0.75 : y1 - 0.15;
+    const sx = doorU + (doorU > 0 ? -1 : 1) * (doorW / 2 + 0.75);
+    k.at(sx, sy, Dp / 2 + jet + 0.02, 0, () => kHangSign(k, o.sign as SignKind, r));
+  }
+
+  // ---- things people leave against the wall
+  if (!dead && o.clutter > 0) {
+    const zf = Dp / 2 + 0.42;
+    const free = frontSlots.filter((_u, i) => i !== doorSlot);
+    if (r() < o.clutter && free.length) {
+      const u = free[Math.floor(r() * free.length)];
+      kBench(k, u, 0, zf + 0.05, 1.3, 0);
+      boxes.push({ x: u, z: zf + 0.05, w: 1.3, d: 0.4, low: true });
+    }
+    if (r() < o.clutter) {
+      const sx = doorU > 0 ? -1 : 1;
+      const x = sx * (W / 2 - 0.45);
+      kBarrel(k, x, 0, zf, 1, r);
+      if (r() < 0.6) kBarrel(k, x - sx * 0.68, 0, zf + 0.08, 0.86, r);
+      boxes.push({ x: x - sx * 0.3, z: zf, w: 1.3, d: 0.7, low: true });
+    }
+    if (r() < o.clutter * 0.8) {
+      const x = (r() < 0.5 ? -1 : 1) * (W / 2 - 0.6), z = -Dp / 2 - 0.5;
+      kCrate(k, x, 0, z, 0.8, 0.2);
+      if (r() < 0.5) kCrate(k, x + 0.1, 0.8, z, 0.62, 0.7);
+      kSack(k, x + (x > 0 ? -0.8 : 0.8), 0, z + 0.05, 1, r);
+      boxes.push({ x: x + (x > 0 ? -0.35 : 0.35), z, w: 1.7, d: 0.85, low: true });
+    }
+    if (!o.leanTo && r() < o.clutter) {
+      const f = ridgeX ? (chimGable ? faceOfEnd(-chimEnd) : 3) : 3;
+      const sx = f === 1 ? 1 : -1;
+      const len = Math.min(2.4, Dp - 1.4);
+      kLogPile(k, sx * (W / 2 + 0.36), 0, -0.3, len, 3, Math.PI / 2, r, 0.5);
+      boxes.push({ x: sx * (W / 2 + 0.36), z: -0.3, w: 0.6, d: len, low: true });
+    }
+  }
+  if (dead) {
+    for (let f = 0; f < 4; f++) {
+      if (r() < 0.75) {
+        const L = f % 2 ? Dp : W;
+        k.push(wallM(f, W, Dp));
+        kIvy(k, (r() - 0.5) * (L - 1.2), 0, 1.2 + r() * 1.2, 1.6 + r() * (yT - 2), r);
+        k.pop();
+      }
+    }
+  }
+
+  // ---- crooked: lean, sagging ridge, slow wobble of every line
+  const Ht = hR;
+  const leanX = (r() - 0.5) * (dead ? 0.7 : 0.4), leanZ = (r() - 0.5) * (dead ? 0.5 : 0.3);
+  const sag = (o.roof === 'thatch' ? 0.3 : 0.2) * (0.6 + r() * 0.8) * (dead ? 1.7 : 1);
+  const halfRidge = La / 2 + 0.42;
+  const seed = o.seed;
+  const warp = (v: THREE.Vector3) => {
+    if (v.y <= 0) return;
+    const t = Math.min(1.2, v.y / Ht);
+    const tt = t * Math.sqrt(t);
+    const amp = 0.1 * Math.min(1, v.y / 2.5);
+    const wx = (noise3(v.x * 0.33 + 3.1, v.y * 0.4, v.z * 0.33, seed) - 0.5) * amp;
+    const wz = (noise3(v.x * 0.33, v.y * 0.4 + 7.7, v.z * 0.33 + 1.3, seed + 11) - 0.5) * amp;
+    const a = (ridgeX ? v.x : v.z - zc) / halfRidge;
+    const up = smoothstep(yT - 0.3, Ht, v.y);
+    v.y -= sag * up * Math.max(0, 1 - a * a);
+    v.x += leanX * tt + wx;
+    v.z += leanZ * tt + wz;
+  };
+  const object = kitGroup(dead ? 'house-abandoned' : 'house', [[k, matStandard], [glow, structureMaterials.windowGlow]], warp);
+  const out: Built = { object, footprint: { w: W + 0.3, d: Dp + 0.3 }, boxes };
+  if (smoke.p && !dead) {
+    const a = new THREE.Object3D();
+    a.name = 'smokeAnchor';
+    const s: V3 = smoke.p;
+    a.position.set(s[0], s[1], s[2]);
+    object.add(a);
+    out.smokeAnchor = a;
+  }
+  return out;
+}
+
+type SignKind = 'inn' | 'smith' | 'herb' | 'shop';
+/** Hanging sign on an iron bracket; drawn in a wall frame at the bracket's root (z out of the wall). */
+function kHangSign(k: Kit, kind: SignKind, r: () => number): void {
+  k.surf('metal');
+  k.box(-0.035, 0.52, 0, 0.035, 0.59, 1.25, D.iron, 1.1);
+  k.beam([0, 0.0, 0.03], [0, 0.52, 0.7], 0.05, 0.05, D.iron, 1, [1, 0, 0]);
+  for (const z of [0.5, 1.1]) k.box(-0.02, 0.3, z - 0.02, 0.02, 0.52, z + 0.02, D.iron, 1);
+  k.surf('wood');
+  const tilt = (r() - 0.5) * 0.12;
+  k.at(0, 0.3, 0.8, 0, () => {
+    k.box(-0.045, -0.78, -0.44, 0.045, 0, 0.44, D.woodDark, 1);
+    k.surf('plain');
+    for (const s of [-1, 1]) {
+      const x = s * 0.05;
+      const q = (z0: number, y0: number, z1: number, y1: number, hex: number, f = 1, off = 0.012) => k.quadTo([x + s * off, y0, z0], [x + s * off, y0, z1], [x + s * off, y1, z1], [x + s * off, y1, z0], [s, 0, 0], hex, f);
+      q(-0.38, -0.72, 0.38, -0.06, D.wood, 0.9, 0);
+      if (kind === 'inn') {
+        // a curved horn: three fat steps of pale bone, a dark band at the mouth
+        q(-0.3, -0.56, -0.12, -0.36, D.bone, 1.15); q(-0.14, -0.5, 0.08, -0.26, D.bone, 1.05); q(0.06, -0.42, 0.24, -0.18, D.bone, 0.95); q(0.2, -0.3, 0.3, -0.12, D.bone, 0.85);
+        q(-0.34, -0.6, -0.27, -0.32, D.crimson, 1.2);
+      } else if (kind === 'smith') {
+        // anvil
+        q(-0.22, -0.4, 0.26, -0.26, D.iron, 2.4); q(-0.08, -0.56, 0.1, -0.4, D.iron, 2.0); q(-0.2, -0.66, 0.22, -0.56, D.iron, 2.2); q(0.26, -0.36, 0.34, -0.28, D.iron, 2.4);
+      } else if (kind === 'herb') {
+        // sprig: stem and three leaves
+        q(-0.03, -0.66, 0.03, -0.14, D.mossDark, 1.5); q(-0.26, -0.44, -0.03, -0.3, D.moss, 1.5); q(0.03, -0.36, 0.26, -0.22, D.moss, 1.7); q(-0.2, -0.24, -0.03, -0.12, D.moss, 1.6);
+      } else {
+        q(-0.2, -0.56, 0.2, -0.22, D.crimson, 1.2); q(-0.08, -0.46, 0.08, -0.32, D.bone, 1);
+      }
+    }
+  }, 0, tilt);
 }
