@@ -2,8 +2,11 @@ import { createProgress, type ProgressState } from '../logic/progression';
 import { createInventory, type Inventory } from '../logic/inventory';
 import type { WeatherKind } from '../logic/weather';
 import { startingSpells } from '../data/spells';
+import { createExplored } from '../logic/explore';
 
-export interface Settings { quality: 'low' | 'medium' | 'high'; master: number; music: number; sfx: number; sensitivity: number; showFps: boolean }
+/** pixel: how strongly the picture is drawn as pixel art (internal lines: off = native, soft 540, mid 360, hard 270) */
+export type PixelMode = 'off' | 'soft' | 'mid' | 'hard';
+export interface Settings { quality: 'low' | 'medium' | 'high'; master: number; music: number; sfx: number; sensitivity: number; showFps: boolean; pixel: PixelMode }
 
 export interface QuestEntry { stage: string; status: 'active' | 'done' | 'failed' }
 
@@ -28,9 +31,25 @@ export interface GameState {
   playTime: number;
   stats: { kills: number; deaths: number; goldEarned: number; sneakKills: number; spellsCast: number; persuaded: number; itemsFound: number };
   started: boolean;
+  /** fog-of-war grid (logic/explore.ts) */
+  explored: number[];
+  /** relic ids found (data/relics.ts) */
+  relics: string[];
+  /** dig site ids already dug (data/secrets.ts) */
+  dug: string[];
+  /** other one-time finds: lore stones read ('stone:<id>'), shrines used ('shrine:<id>'), sites revealed ('site:<id>'), POIs found ('poi:<id>'), treasure maps read ('map:<id>') */
+  secrets: string[];
+  /** shrine boon ids taken (data/secrets.ts) */
+  boons: string[];
+  /** kills per enemy id, for the bestiary */
+  kills: Record<string, number>;
+  /** dungeon id the wanderer is inside, or null */
+  dungeon: string | null;
+  /** dungeons whose end room has been looted */
+  dungeonsCleared: string[];
 }
 
-export const DEFAULT_SETTINGS: Settings = { quality: 'high', master: 0.8, music: 0.6, sfx: 0.9, sensitivity: 1, showFps: false };
+export const DEFAULT_SETTINGS: Settings = { quality: 'high', master: 0.8, music: 0.6, sfx: 0.9, sensitivity: 1, showFps: false, pixel: 'mid' };
 
 export function createState(): GameState {
   const p = createProgress();
@@ -55,5 +74,7 @@ export function createState(): GameState {
     playTime: 0,
     stats: { kills: 0, deaths: 0, goldEarned: 0, sneakKills: 0, spellsCast: 0, persuaded: 0, itemsFound: 0 },
     started: false,
+    explored: createExplored(),
+    relics: [], dug: [], secrets: [], boons: [], kills: {}, dungeon: null, dungeonsCleared: [],
   };
 }

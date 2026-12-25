@@ -28,6 +28,8 @@ export interface ProgressState {
   maxHp: number;
   maxMp: number;
   maxSp: number;
+  /** 탐사: the eighth use-based skill, kept outside SKILL_IDS (see logic/survey.ts). Absent in old saves. */
+  survey?: SkillState;
 }
 
 /**

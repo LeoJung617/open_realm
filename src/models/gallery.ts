@@ -13,8 +13,14 @@ import { blob, countTris, rng, roundedBox, shadeFaces } from './util';
 const params = new URLSearchParams(location.search);
 const view = params.get('view') ?? 'overview';
 
-const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
+const renderer = new THREE.WebGLRenderer({ antialias: new URLSearchParams(location.search).get('px') === '0', preserveDrawingBuffer: true });
+// ?px=360 previews the game's pixel-art look: that many internal lines, scaled up without smoothing (?px=0 = off)
+const pxLines = Number(params.get('px') ?? 360);
+if (pxLines > 0) {
+  const scale = Math.max(1, Math.round(window.innerHeight / pxLines));
+  renderer.setPixelRatio(1 / scale);
+  renderer.domElement.style.imageRendering = 'pixelated';
+} else renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
