@@ -54,6 +54,10 @@ export class Enemy {
   ally = false; // fights for the player
   target: Enemy | null = null;
   lootDropped = false;
+  /** seconds this one stays shown through walls (the survey pulse with 숨은 기척) */
+  sensedT = 0;
+  /** seconds this one notices nothing (dug up by someone who knows the rites) */
+  dazeT = 0;
   /** white blink when struck, ash when dead */
   bodyFx = new BodyFx(this.root);
   private animAction: string = 'idle';

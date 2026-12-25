@@ -13,8 +13,10 @@ import { FX } from '../fx/particles';
 import { bodyFxWarmup } from '../fx/bodyfx';
 import { Portraits } from './portrait';
 import { Dungeons } from './dungeon';
+import { Exploring } from './explore';
+import { relicStats } from '../logic/secrets';
 import { gainSurveyXp, SURVEY_NAME, SURVEY_XP } from '../logic/survey';
-import { RELIC_MAP } from '../data/relics';
+import { RELIC_MAP, type RelicMods } from '../data/relics';
 import { Player } from '../entities/player';
 import { Npc, NPCS } from '../entities/npc';
 import { Enemy } from '../entities/enemy';
@@ -38,6 +40,7 @@ import { FireSystem } from './fire';
 import { Pickups } from './pickups';
 import { saveGame, loadGame, hasSave, deleteSave } from './persistence';
 import { questApi } from './quests';
+import { shardCount } from '../logic/quests';
 import { queryNear } from './collision';
 import { setSurfaceDetail, updateSurfaceLighting } from '../models/materials';
 import { LightPool } from '../world/lightpool';
@@ -94,6 +97,7 @@ export class Game {
   lightPool!: LightPool;
   portraits!: Portraits;
   dungeons!: Dungeons;
+  explore!: Exploring;
   private terrain!: THREE.Object3D;
   private fading = false;
   private surfRad = new THREE.Color();
@@ -142,6 +146,9 @@ export class Game {
     this.fire = new FireSystem(this);
     this.pickups = new Pickups(this);
     this.dungeons = new Dungeons(this);
+    await progress(0.85, '옛 자리를 세우는 중');
+    this.explore = new Exploring(this);
+    scene.add(this.explore.group);
     this.ui.bind(this.state, this.settings, this.uiActions());
     this.ui.statsSummary = () => this.statsSummary();
     this.loadSettings();
@@ -176,9 +183,16 @@ export class Game {
     this.stats = aggregateStats(equippedItems(this.state.inventory));
     this.mods = perkMods(this.state.progress.perks);
     const p = this.state.progress;
-    this.maxHp = p.maxHp + (this.stats.maxHp ?? 0);
-    this.maxMp = p.maxMp + (this.stats.maxMp ?? 0);
-    this.maxSp = p.maxSp + (this.stats.maxSp ?? 0);
+    // relics and shrine boons sit on top of what is worn; a boon's price may pull a number down, never below a floor
+    const rl = this.relic = relicStats(this.state.relics, this.state.boons);
+    for (const k of ['armor', 'moveSpeed', 'critChance', 'lifeSteal', 'spellPower', 'stealth', 'manaRegen'] as const) this.stats[k] = (this.stats[k] ?? 0) + rl[k];
+    this.stats.armor = Math.max(0, this.stats.armor);
+    this.stats.critChance = Math.max(0, this.stats.critChance);
+    this.stats.lifeSteal = Math.max(0, this.stats.lifeSteal);
+    this.maxHp = Math.max(30, p.maxHp + (this.stats.maxHp ?? 0) + rl.maxHp);
+    this.maxMp = Math.max(10, p.maxMp + (this.stats.maxMp ?? 0) + rl.maxMp);
+    this.maxSp = Math.max(30, p.maxSp + (this.stats.maxSp ?? 0) + rl.maxSp);
+    this.player.rollBonus = Math.max(0, rl.rollIFrames);
     const w = this.stats.weapon;
     this.player.weaponMode = w === 'bow' ? 'bow' : w === 'staff' ? 'staff' : 'melee';
     this.player.speedMult = 1 + (this.stats.moveSpeed ?? 0) / 100;
@@ -200,6 +214,8 @@ export class Game {
     this.state.sp = Math.min(this.state.sp, this.maxSp);
   }
   maxHp = 100; maxMp = 60; maxSp = 100;
+  /** the lasting effects of the relics held and the shrine boons taken, summed */
+  relic: Required<RelicMods> = relicStats([], []);
 
   gainXp(skill: SkillId, amount: number) {
     const r = gainSkillXp(this.state.progress, skill, amount);
@@ -227,7 +243,9 @@ export class Game {
     }
     questApi.onItem(this, item.baseId);
   }
+  /** Gold found in the world (drops, chests, holes): relics and boons may make the wanderer find more of it. */
   giveGold(n: number) {
+    n = Math.max(1, Math.round(n * Math.max(0.2, 1 + this.relic.goldFind / 100)));
     this.state.inventory.gold += n;
     this.state.stats.goldEarned += n;
     this.ui.notify(`금화 <span class="gold">${n}</span>`, 'loot', 2.5);
@@ -289,6 +307,7 @@ export class Game {
     this.terrain.visible = !on;
     this.veg.group.visible = !on;
     this.settle.group.visible = !on;
+    this.explore.group.visible = !on;
   }
 
   /** 탐사: the eighth skill, grown by digging, finding and reading (logic/survey.ts). */
@@ -544,6 +563,7 @@ export class Game {
       return;
     }
     if (it.kind === 'quest' || it.kind === 'material') {
+      if (this.explore.useMap(it)) return;
       if (it.desc) { this.openReader(it.name, it.desc); }
     }
   }
@@ -580,11 +600,12 @@ export class Game {
     this.ui.showReader(title, text, () => { this.mode = prev === 'reader' ? 'play' : prev; if (this.mode === 'play') this.input.requestLock(); });
   }
 
-  save() {
+  /** `quiet`: no note on screen (a save made as part of a deed that already said what happened). */
+  save(quiet = false) {
     const s = this.state;
     s.player = { x: this.player.pos.x, z: this.player.pos.z, facing: this.player.facing };
     saveGame(s);
-    this.ui.notify('저장했다', '', 2);
+    if (!quiet) this.ui.notify('저장했다', '', 2);
   }
 
   // ===================================================================== main update
@@ -650,6 +671,7 @@ export class Game {
         for (let i = 0; i < 4; i++) if (input.wasPressed((`spell${i + 1}`) as any)) this.combat.castSlot(i);
         if (input.wasPressed('switchWeapon')) this.combat.switchWeapon();
         if (input.wasPressed('interact') && !this.channel) this.interact.activate();
+        if (input.wasPressed('sense') && !this.channel) this.explore.sense();
         if (input.wasPressed('track')) questApi.cycleTrack(this);
       }
       this.updateChannel(dt, controls);
@@ -669,6 +691,7 @@ export class Game {
       }
       this.interact.update(dt);
       this.updateDiscovery();
+      this.explore.update(dt, t);
       questApi.update(this, dt);
       this.autosaveT += dt;
       if (this.autosaveT > 120 && this.mode === 'play' && this.inCombat <= 0) { this.autosaveT = 0; this.save(); }
@@ -687,8 +710,10 @@ export class Game {
     const lk = 0.9 / Math.max(0.5, Math.hypot(cpos.x - ppos.x, cpos.z - ppos.z));
     this.lantern.position.set(ppos.x + (cpos.x - ppos.x) * lk, ppos.y + 2.0, ppos.z + (cpos.z - ppos.z) * lk);
     const dark = Math.max(THREE.MathUtils.smoothstep(this.sky.night, 0.25, 0.85), this.sky.indoor);
-    this.lantern.intensity = dark * (8.5 + this.sky.indoor * 3 + Math.sin(t * 9.1) * 0.35 + Math.sin(t * 23.7) * 0.2);
-    this.lantern.distance = 16 + this.sky.indoor * 6;
+    // night sight (a relic, a boon): the same lantern reaches further and burns clearer
+    const sight = 1 + Math.max(0, this.relic.nightSight);
+    this.lantern.intensity = dark * sight * (8.5 + this.sky.indoor * 3 + Math.sin(t * 9.1) * 0.35 + Math.sin(t * 23.7) * 0.2);
+    this.lantern.distance = (16 + this.sky.indoor * 6) * (0.6 + 0.4 * sight);
     this.engine.scene.environmentIntensity = (0.03 + (1 - this.sky.night) * 0.26) * (1 - this.sky.indoor);
     this.updateSurfaceLights();
     this.water.update(t, this.sky.sunDir, this.sky.sun.color, this.sky.horizonColor, this.sky.night, this.weatherFx.rain, this.sky.zenithColor);
@@ -732,7 +757,7 @@ export class Game {
       this.gainXp('athletics', 0.9 * dt);
     }
     // mana
-    st.mp = Math.min(this.maxMp, st.mp + (MANA_REGEN * this.mods.manaRegenMult + (this.stats.manaRegen ?? 0)) * dt);
+    st.mp = Math.min(this.maxMp, st.mp + Math.max(0.2, MANA_REGEN * this.mods.manaRegenMult + (this.stats.manaRegen ?? 0)) * dt);
     // out of combat hp regen
     if (this.inCombat <= 0) st.hp = Math.min(this.maxHp, st.hp + 0.6 * dt);
     this.inCombat -= dt;
@@ -871,17 +896,23 @@ export class Game {
     const reg = regionAt(p.x, p.z);
     const inside = this.dungeons.inside;
     const regionName = inside ? inside.name : ({ meadow: '발드렌 평원', village: '애쉬포드', forest: '늑대숲', bog: '잿빛 늪', snow: '서리봉', castle: '발드렌 왕성' } as Record<string, string>)[reg];
-    const enemies = this.enemies.filter((e) => e.alive && e.hostile && e.awareness > 0.3 && e.pos.distanceTo(p) < 50).map((e) => ({ x: e.pos.x, z: e.pos.z }));
+    const enemies = this.enemies.filter((e) => e.alive && e.hostile && (e.awareness > 0.3 || e.sensedT > 0) && e.pos.distanceTo(p) < 50).map((e) => ({ x: e.pos.x, z: e.pos.z }));
     let boss: { name: string; frac: number } | null = null;
     const bt = this.bossTarget;
     if (bt && bt.alive && bt.hostile && bt.pos.distanceTo(p) < 60) boss = { name: `${bt.def.name}${bt.def.title ? ' — ' + bt.def.title : ''}`, frac: bt.hp / bt.maxHp };
     const qt = questApi.trackedText(this);
-    this.ui.updateHud({
+    const ch = this.channel;
+    const hud = {
       camYaw: this.cam.yaw, px: p.x, pz: p.z, region: inside ? regionName : `${regionName} · ${WEATHER_NAMES[this.state.weather]}`, clock: `${this.state.day}일째 ${clockString(this.state.dayTime)}`,
       questText: qt, questTarget: questApi.target(this), enemies, crouching: this.player.crouching, awareness: this.maxAwareness,
-      bow: this.player.weaponMode === 'bow' && (this.player.aiming || this.player.action === 'bow'), prompt: this.mode === 'play' ? this.interact.promptHtml : null,
+      bow: this.player.weaponMode === 'bow' && (this.player.aiming || this.player.action === 'bow'), prompt: this.mode === 'play' && !ch ? this.interact.promptHtml : null,
       boss, cooldowns: this.cooldowns, fps: this.engine.fps, weaponMode: this.player.weaponMode,
-    });
+      // the pixel UI reads these; the old one ignores them
+      maxHp: this.maxHp, maxMp: this.maxMp, maxSp: this.maxSp, shards: shardCount(this.state.flags),
+      channel: ch ? { label: ch.label, frac: Math.min(1, ch.t / ch.dur) } : null,
+      senseCd: this.explore.senseWait, indoor: inside ? inside.name : null, hidden: this.explore.hidden(),
+    };
+    this.ui.updateHud(hud);
     // world overlays
     this.ui.beginOverlays();
     const cam = this.engine.camera;
@@ -891,7 +922,7 @@ export class Game {
       if (!e.alive || e.isBoss) continue;
       const d = e.pos.distanceTo(p);
       if (d > 30) continue;
-      if (e.hp >= e.maxHp && e.awareness < 0.25 && !e.def.passive) continue;
+      if (e.hp >= e.maxHp && e.awareness < 0.25 && e.sensedT <= 0 && !e.def.passive) continue;
       if (e.def.passive && e.hp >= e.maxHp) continue;
       v.set(e.pos.x, e.pos.y + e.height + 0.5, e.pos.z).project(cam);
       if (v.z > 1) continue;
@@ -903,6 +934,14 @@ export class Game {
       v.set(n.pos.x, n.pos.y + n.rig.height + 0.45, n.pos.z).project(cam);
       if (v.z > 1) continue;
       this.ui.npcTag((v.x * 0.5 + 0.5) * W, (-v.y * 0.5 + 0.5) * H, n.def.name, n.def.role, questApi.npcHasNews(this, n.def.id));
+    }
+    // what the survey pulse has shown stays marked for a few seconds
+    const mark = (this.ui as unknown as { senseMarker?: (x: number, y: number, kind: string) => void }).senseMarker;
+    if (mark) for (const m of this.explore.liveMarks) {
+      if (m.delay > 0) continue;
+      v.set(m.x, m.y + 1.9, m.z).project(cam);
+      if (v.z > 1) continue;
+      mark.call(this.ui, (v.x * 0.5 + 0.5) * W, (-v.y * 0.5 + 0.5) * H, m.kind);
     }
     this.ui.endOverlays();
   }

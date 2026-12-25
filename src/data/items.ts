@@ -1,5 +1,6 @@
 /** Item content: bases, affixes, legendary uniques, loot tables. Korean strings. */
 import type { ItemKind, Rarity, Slot, StatKey, WeaponKind } from '../logic/items';
+import { TREASURE_MAPS } from './secrets';
 
 export interface ItemBase {
   id: string;
@@ -104,6 +105,9 @@ export const ITEM_BASES: Record<string, ItemBase> = Object.fromEntries([
   b({ id: 'crown_shard_1', name: '왕관 조각 (송곳니)', kind: 'quest', value: 0, desc: '잿빛 왕관의 첫 번째 조각. 짐승의 체온이 아직 남아 있다.' }),
   b({ id: 'crown_shard_2', name: '왕관 조각 (이끼)', kind: 'quest', value: 0, desc: '잿빛 왕관의 두 번째 조각. 늪의 물기가 마르지 않는다.' }),
   b({ id: 'crown_shard_3', name: '왕관 조각 (서리)', kind: 'quest', value: 0, desc: '잿빛 왕관의 세 번째 조각. 손끝이 시릴 만큼 차갑다.' }),
+  // ── 탐사: 삽과 보물 쪽지. 쪽지의 id 는 data/secrets.ts 의 TreasureMapDef.id 와 같고, 설명은 그 쪽지의 수수께끼다 ──
+  b({ id: 'shovel', name: '묘지기의 삽', kind: 'quest', value: 0, desc: '묘지기 요른이 삼백열두 번 쓴 삽. 흙이 봉긋한 자리 앞에 서면 땅을 팔 수 있다. 날이 닳아 둥글다.' }),
+  ...TREASURE_MAPS.map((m) => b({ id: m.id, name: m.name, kind: 'quest', value: 0, desc: `${m.intro ? m.intro + ' ' : ''}"${m.hint}"` })),
   // ── 주문서 ──
   b({ id: 'tome_frostNova', name: '주문서: 서리 폭발', kind: 'tome', value: 150, spell: 'frostNova', desc: '읽으면 서리 폭발 주문을 익힌다. 주위의 적을 얼어붙게 한다.' }),
   b({ id: 'tome_chainLightning', name: '주문서: 연쇄 번개', kind: 'tome', value: 300, spell: 'chainLightning', desc: '읽으면 연쇄 번개 주문을 익힌다.' }),

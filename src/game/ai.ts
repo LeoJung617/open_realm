@@ -41,7 +41,8 @@ export function updateAI(g: Game, e: Enemy, dt: number) {
   const st = g.state;
 
   // ---------- perception
-  if (e.hostile && e.state !== 'parley' && !pl.dead) {
+  if (e.dazeT > 0) { e.dazeT -= dt; e.awareness = 0; }
+  else if (e.hostile && e.state !== 'parley' && !pl.dead) {
     const sleeping = e.state === 'sleep';
     const range = detectionRange({
       base: def.aggroRange * (sleeping ? 0.3 : 1) * (e.state === 'chase' || e.state === 'attack' ? 2.5 : 1),

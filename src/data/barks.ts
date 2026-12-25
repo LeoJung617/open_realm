@@ -55,3 +55,29 @@ export const MISC_TEXT = {
   barrier: '보랏빛 결계가 손끝을 밀어낸다. 왕관 조각 세 개가 필요하다.',
   barrierOpen: '세 조각이 공명하자 결계가 산산이 흩어졌다! 성문이 열린다.',
 };
+
+/** 탐험·발굴: what the wanderer is told while finding, sensing, digging, reading and praying. */
+export const EXPLORE_TEXT = {
+  found: '발견',
+  goDown: '내려간다',
+  dig: '땅을 판다',
+  needSpade: '(삽이 필요하다)',
+  noSpade: '맨손으로는 팔 수 없다. 삽이 있어야 한다.',
+  needSpadeHint: '흙빛이 다른 자리가 있다. 삽이 있으면 파 볼 수 있겠다.',
+  notNow: '칼끝이 이쪽을 보고 있다. 지금은 팔 수 없다.',
+  digging: '땅을 판다',
+  digEmpty: '흙과 돌뿐이다.',
+  ambush: '흙 속에서 무언가 올라온다!',
+  ambushDazed: '올라온 것이 아직 당신을 보지 못했다.',
+  read: '읽는다',
+  stonePoints: '글이 가리키는 자리를 알 것 같다. 그곳의 흙을 보면 알아볼 것이다.',
+  mapMarked: '쪽지가 말하는 자리를 지도에 적어 두었다.',
+  mapSpent: '(이 쪽지가 가리키던 자리는 이미 파냈다.)',
+  pray: '손을 얹는다',
+  leaveShrine: '(손을 거둔다)',
+  boonTaken: '제단이 받았다',
+  senseHint: '<b>V</b> — 주변을 살핀다. 묻힌 것, 읽지 않은 글, 숨은 문이 잠시 드러난다.',
+  senseHintTouch: '살피기 단추로 주변을 살핀다. 묻힌 것, 읽지 않은 글, 숨은 문이 잠시 드러난다.',
+  senseNothing: '아무 기척도 없다.',
+  senseDanger: '붉게 뜬 자리 밑에서 무언가 웅크리고 있다.',
+};

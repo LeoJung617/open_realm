@@ -68,6 +68,7 @@ export class Interactions {
   private barkT = new Map<string, number>();
   /** other systems add their own E-key targets here */
   providers: TargetProvider[] = [];
+  private asking: ((i: number) => void) | null = null;
 
   constructor(g: Game) {
     this.g = g;
@@ -342,6 +343,28 @@ export class Interactions {
     this.g.ui.hideDialogue();
     if (dl?.npc) dl.npc.talking = false;
     this.dlg = null;
+    this.asking = null;
+  }
+
+  /**
+   * A plain question with choices, outside the conversation trees (a shrine's offer).
+   * `onChoose` gets the index picked, or -1 when the wanderer walks away (Esc).
+   */
+  ask(speaker: string, text: string, choices: { label: string; enabled?: boolean; cls?: string }[], onChoose: (i: number) => void) {
+    const g = this.g;
+    this.cancelDialogue();
+    g.mode = 'dialogue';
+    g.input.exitLock();
+    audio.play('uiOpen', { volume: 0.5 });
+    this.asking = onChoose;
+    const list = choices.map((c) => ({ label: c.label, enabled: c.enabled ?? true, cls: c.cls ?? '' }));
+    (g.ui.showDialogue as (...a: unknown[]) => void).call(g.ui, speaker, text, list, (i: number) => {
+      const cb = this.asking;
+      this.asking = null;
+      audio.play('uiClick', { volume: 0.5 });
+      this.endDialogue();
+      cb?.(i);
+    }, null);
   }
 
   dialogueKeys() {
@@ -357,6 +380,10 @@ export class Interactions {
     g.ui.hideDialogue();
     if (dl?.npc) dl.npc.talking = false;
     this.dlg = null;
+    // a question left unanswered (Esc) counts as walking away
+    const walked = this.asking;
+    this.asking = null;
+    walked?.(-1);
     g.input.endFrame(); // the number/Esc key that closed the dialogue must not also cast a spell or open the menu
     if (!toShop) { g.mode = 'play'; g.input.requestLock(); }
     
@@ -543,7 +570,7 @@ export class Interactions {
   private renderShop(title: string) {
     const g = this.g, st = this.shop!;
     const speech = g.state.progress.skills.speech.level;
-    const pm = g.mods.priceMult;
+    const pm = g.mods.priceMult * g.relic.priceMult;
     const def = SHOPS[st.id.split(':')[0]];
     const stock = st.stock.map((item) => ({ item, price: buyPrice(item, speech, pm) }));
     const bag = g.state.inventory.items

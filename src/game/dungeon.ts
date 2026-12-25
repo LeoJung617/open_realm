@@ -78,6 +78,14 @@ export class Dungeons {
 
   get inside(): DungeonDef | null { return this.current?.def ?? null; }
 
+  /** The name of a dungeon that can be entered, or null for an unknown id. */
+  nameOf(id: string): string | null { return this.sites.get(id)?.def.name ?? null; }
+
+  /** Chests still shut in the dungeon the wanderer is in (the survey pulse shows them). */
+  unopened(): { id: string; x: number; z: number }[] {
+    return this.current ? this.current.chests.filter((c) => c.open <= 0) : [];
+  }
+
   /** Reads a plan and stakes out its zone and walls. Nothing is drawn until someone goes in. */
   register(def: DungeonDef, index = this.sites.size): void {
     const rows = def.layout;

@@ -37,6 +37,8 @@ export class Player {
   aiming = false;
   bowCharge = 0;
   iframes = 0;
+  /** seconds added to the roll's invulnerability (relics, boons) */
+  rollBonus = 0;
   weaponMode: WeaponMode = 'melee';
   hooks: PlayerHooks = {};
   speedMult = 1;
@@ -104,7 +106,7 @@ export class Player {
       // roll
       if (input.wasPressed('roll') && (this.action === 'none' || this.action === 'bow' || (this.action.startsWith('attack') && this.actionT > 0.25)) && (h.staminaFor?.('roll') ?? true)) {
         this.startAction('roll');
-        this.iframes = 0.38;
+        this.iframes = 0.38 + this.rollBonus;
         if (wishLen > 0.1) this.facing = Math.atan2(wish.x, wish.z);
         h.onRoll?.();
       }
