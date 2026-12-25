@@ -9,6 +9,7 @@ import { groundHeight, isWalkable } from '../logic/world';
 import { createSpider } from '../models/creatures-spider';
 import { createHound } from '../models/creatures-hound';
 import { createLurker } from '../models/creatures-lurker';
+import { createBat } from '../models/creatures-bat';
 import { resolveCircle } from '../game/collision';
 import { lerpAngle } from './player';
 import { BodyFx } from '../fx/bodyfx';
@@ -119,6 +120,7 @@ export class Enemy {
       case 'spider': this.beast = createSpider({ scale: s }); break;
       case 'hound': this.beast = createHound({ scale: s }); break;
       case 'lurker': this.beast = createLurker({ scale: s }); break;
+      case 'bat': this.beast = createBat({ scale: s }); break;
       case 'witch': this.human = createHumanoid({ robe: true, tunic: 0x2f3a24, helmet: 'hood', hairStyle: 'long', hair: 0x8a8a7a, skin: 0x9aa58a, glowEyes: 0x7aff6a, scale: s }); this.human.setWeapon('staff', 0x3a2a1a); break;
       case 'knight': this.human = createHumanoid({ armor: 'plate', helmet: 'helm', cape: 0x241a30, tunic: 0x2a2a34, glowEyes: 0xa060ff, scale: s, bulk: 1.2 }); this.human.setWeapon('greatsword', 0x9090a0); break;
       case 'king': this.human = createHumanoid({ armor: 'plate', helmet: 'crown', cape: 0x3a1050, tunic: 0x1a1020, glowEyes: 0xb070ff, skin: 0x8a8090, scale: s, bulk: 1.3, beard: true, hair: 0xbababa }); this.human.setWeapon('greatsword', 0x504060); break;

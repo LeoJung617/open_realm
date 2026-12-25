@@ -45,6 +45,9 @@ const HOUND_STYLE: QuadStyle = {
   tail: -0.45, tailRun: 0.5, jawOpen: 0.85, headRun: 0.1, look: 0.35, rattle: 0.8, rest: { nx: 0.14, hx: -0.06, jaw: 0.16 },
 };
 
+/** The bones are sculpted at a 0.8 m shoulder; the hound stands as tall as a wolf, with a longer back. */
+const SIZE = 1.25;
+
 const path = (f: (t: number) => V3, n: number): V3[] => Array.from({ length: n + 1 }, (_, i) => f(i / n));
 
 export function createHound(opts: { scale?: number } = {}): BeastRig {
@@ -64,19 +67,19 @@ export function createHound(opts: { scale?: number } = {}): BeastRig {
   for (let i = 0; i < 7; i++) {
     const z = 0.36 - i * 0.12;
     const p = V(0, 0.72 + 0.02 * bump(z, 0.3, 0.2), z);
-    const len = 0.09 + 0.07 * bump(z, 0.26, 0.18);
-    rb.add(null, shard(p, V(0, 0.8, -0.6), len, 0.026, 4, i + 1), { ...bone, w: fixedW(spW(p, 0)) });
+    const len = 0.14 + 0.12 * bump(z, 0.26, 0.2);
+    rb.add(null, shard(p, V(0, 0.8, -0.6), len, 0.036, 4, i + 1), { ...bone, w: fixedW(spW(p, 0)) });
   }
   for (let i = 0; i < 5; i++) {
     const z = 0.28 - i * 0.085, k = 1 - i * 0.07;
     for (const sx of [-1, 1]) {
       const pts = arc([sx * 0.03, 0.69, z], [sx * 0.27 * k, 0.7, z - 0.04], [sx * 0.1 * k, 0.37 + i * 0.03, z + 0.06 - i * 0.025], 5);
-      rb.add(null, sweep(pts, [0.02, 0.023, 0.023, 0.021, 0.019, 0.014], 5), { ...bone, w: rigid(i < 3 ? B.chest : B.body) });
+      rb.add(null, sweep(pts, [0.026, 0.031, 0.031, 0.029, 0.026, 0.018], 5), { ...bone, w: rigid(i < 3 ? B.chest : B.body) });
     }
   }
   rb.add(null, sweep([[0, 0.38, 0.36], [0, 0.35, 0.24], [0, 0.37, 0.1], [0, 0.42, 0.0]], [0.02, 0.026, 0.024, 0.014], 5), { ...bone, w: rigid(B.chest) });
   // the soul: a cold light caged by the ribs
-  rb.add(null, blob(0.1, { detail: 1, amp: 0.2, seed: 5, scale: [0.95, 1.0, 1.7] }), { p: [0, 0.54, 0.13], color: 0xffffff, mat: glow, w: rigid(B.chest) });
+  rb.add(null, blob(0.12, { detail: 1, amp: 0.2, seed: 5, scale: [0.95, 1.0, 1.7] }), { p: [0, 0.54, 0.13], color: 0xffffff, mat: glow, w: rigid(B.chest) });
 
   // ---- pelvis and shoulder blades
   rb.add(null, blob(0.085, { detail: 1, amp: 0.25, seed: 9, scale: [1.5, 0.8, 1.25] }), { p: [0, 0.67, -0.38], ...bone, w: rigid(B.hip) });
@@ -87,9 +90,9 @@ export function createHound(opts: { scale?: number } = {}): BeastRig {
 
   // ---- legs: knobbed long bones, three thick claws
   for (const L of B.legs) {
-    rb.add(L.up, boneShaft([0, 0.02, 0], [0, -L.a, 0], 0.03, 0.8, 6, [0, 0, L.front ? -0.02 : 0.025]), bone);
-    rb.add(L.lo, boneShaft([0, 0, 0], [0, -L.b, 0], 0.026, 0.75, 6), bone);
-    rb.add(L.paw, boneShaft([0, 0, 0], [0, -L.c + 0.04, 0.012], 0.022, 0.6, 5), bone);
+    rb.add(L.up, boneShaft([0, 0.02, 0], [0, -L.a, 0], 0.036, 0.8, 6, [0, 0, L.front ? -0.02 : 0.025]), bone);
+    rb.add(L.lo, boneShaft([0, 0, 0], [0, -L.b, 0], 0.03, 0.75, 6), bone);
+    rb.add(L.paw, boneShaft([0, 0, 0], [0, -L.c + 0.04, 0.012], 0.026, 0.6, 5), bone);
     for (let k = -1; k <= 1; k++) {
       rb.add(L.paw, horn(arc([k * 0.03, -L.c + 0.05, 0.0], [k * 0.042, -L.c + 0.055, 0.1], [k * 0.048, -L.c + 0.004, 0.15], 3), 0.021, 0.006, 4), bone);
     }
@@ -111,19 +114,19 @@ export function createHound(opts: { scale?: number } = {}): BeastRig {
 
   // ---- skull (head-bone space): long, heavy-browed, with dark sockets and a burning stare
   const skull = new Loft([
-    { c: [0, 0.0, -0.07], w: 0.05, up: 0.05, dn: 0.05 },
-    { c: [0, 0.012, -0.01], w: 0.1, up: 0.095, dn: 0.08 },
-    { c: [0, 0.006, 0.08], w: 0.108, up: 0.09, dn: 0.07, wb: 0.075 },
-    { c: [0, -0.018, 0.17], w: 0.076, up: 0.064, dn: 0.05 },
-    { c: [0, -0.034, 0.28], w: 0.062, up: 0.05, dn: 0.036, n: 2.4 },
-    { c: [0, -0.044, 0.38], w: 0.05, up: 0.042, dn: 0.03, n: 2.4 },
+    { c: [0, 0.0, -0.07], w: 0.055, up: 0.055, dn: 0.05 },
+    { c: [0, 0.016, -0.01], w: 0.112, up: 0.11, dn: 0.08 },
+    { c: [0, 0.008, 0.08], w: 0.12, up: 0.1, dn: 0.07, wb: 0.08 },
+    { c: [0, -0.018, 0.17], w: 0.082, up: 0.066, dn: 0.05 },
+    { c: [0, -0.034, 0.28], w: 0.066, up: 0.052, dn: 0.036, n: 2.4 },
+    { c: [0, -0.044, 0.38], w: 0.054, up: 0.044, dn: 0.03, n: 2.4 },
     { c: [0, -0.05, 0.42], w: 0.03, up: 0.028, dn: 0.022 },
   ]);
   const skullShape: ShapeFn = (s, th) => {
     const a = Math.abs(wrapPi(th));
     return 1 + bump(s, 2.5, 0.45) * bump(a, 0.6, 0.3) * 0.2 + bump(s, 1.6, 0.6) * bump(a, 1.8, 0.4) * 0.12 - bump(s, 2.2, 0.5) * bump(a, 1.25, 0.3) * 0.22;
   };
-  const eyeP: V3 = [0.085, 0.012, 0.115];
+  const eyeP: V3 = [0.094, 0.014, 0.115];
   rb.add(B.head, skull.geometry(12, 2, { shape: skullShape, caps: [0.5, 0.4] }), {
     color: (p, n, s, out) => {
       boneCol(p, n, s, out);
@@ -136,7 +139,7 @@ export function createHound(opts: { scale?: number } = {}): BeastRig {
     localColor: true, surf: 'bone',
   });
   for (const sx of [-1, 1]) {
-    rb.add(B.head, new THREE.SphereGeometry(0.03, 7, 5), { p: [sx * 0.072, eyeP[1], eyeP[2]], s: [0.9, 0.9, 1.1], color: 0xffffff, mat: glow });
+    rb.add(B.head, new THREE.SphereGeometry(0.036, 7, 5), { p: [sx * 0.082, eyeP[1], eyeP[2]], s: [0.9, 0.9, 1.1], color: 0xffffff, mat: glow });
     // fangs and a jagged row of teeth
     rb.add(B.head, horn(arc([sx * 0.044, -0.07, 0.35], [sx * 0.05, -0.13, 0.36], [sx * 0.046, -0.175, 0.345], 3), 0.019, 0.004, 5), bone);
     const up: V3[] = [], lo: V3[] = [];
@@ -163,5 +166,5 @@ export function createHound(opts: { scale?: number } = {}): BeastRig {
     rb.add(tb, i < 2 ? boneShaft([0, 0, 0.01], [0, 0, -len], 0.026 - i * 0.004, 0.6, 5) : horn([[0, 0, 0.01], [0, 0.005, -len * 0.5], [0, 0.02, -len]], 0.02, 0.005, 5), bone);
   });
 
-  return finishRig(rb, opts.scale ?? 1, 0.95, 1.5, quadAnimator(B, HOUND_STYLE), 'bone-hound');
+  return finishRig(rb, (opts.scale ?? 1) * SIZE, 0.95, 1.5, quadAnimator(B, HOUND_STYLE), 'bone-hound');
 }

@@ -188,11 +188,18 @@ export function finishRig(rb: SoftRig, scale: number, height: number, length: nu
   const res = rb.build(bounds?.center ?? [0, height * 0.5, 0], bounds?.radius ?? Math.max(height, length) * 0.95);
   scaler.add(res.root);
   for (const m of res.meshes) scaler.add(m);
+  // the game gives speeds in world metres a second; the gait runs in the model's own units
+  const local: BeastAnim = { speed: 0, action: 'idle', actionT: 0 };
+  const update = (dt: number, a: BeastAnim): void => {
+    local.speed = a.speed / scale; local.action = a.action; local.actionT = a.actionT;
+    animate(dt, local);
+  };
+  (update as unknown as { setPhase?: unknown }).setPhase = (animate as unknown as { setPhase?: unknown }).setPhase;
   const rig: BeastRig = {
     root,
     height: height * scale,
     length: length * scale,
-    update: animate,
+    update,
     dispose() {
       for (const m of res.meshes) m.geometry.dispose();
       res.skeleton.dispose();
@@ -854,6 +861,26 @@ export function quadAnimator(B: QuadBones, st: QuadStyle): (dt: number, a: Beast
   };
   (anim as unknown as { setPhase: (p: number) => void }).setPhase = (p: number) => { phase = ((p % 1) + 1) % 1; };
   return anim;
+}
+
+/**
+ * The usual four-legged death: the legs give way (lying prone by 0.15 of the action, which the game
+ * also uses as the sleeping pose), then the body rolls onto its side. `prone` / `flat` = how far the
+ * body sinks (H units) lying on its chest / on its side.
+ */
+export function fallDeath(prone: number, flat: number): (at: number, t: Pose, side: number) => void {
+  return (at, t, side) => {
+    const k1 = smoothstep(0, 0.15, at), k2 = smoothstep(0.24, 0.78, at);
+    const thud = Math.sin(Math.PI * smoothstep(0.12, 0.34, at)) * 0.035 + Math.sin(Math.PI * smoothstep(0.74, 0.95, at)) * 0.03;
+    t.by += -prone * k1 * (1 - k2) - flat * k2 + thud;
+    t.broll += side * 1.5 * k2;
+    t.byaw += side * 0.2 * k2;
+    t.ffz += 0.3 * k1; t.rfz += 0.26 * k1; t.spread += 0.03 * k1;
+    t.nx += 0.3 * k1 - 0.1 * k2; t.hx += -0.25 * k1 + 0.35 * k2; t.nyaw += -side * 0.35 * k2;
+    t.jaw += 0.4 * k2; t.t0 += 0.45 * k1 + 0.3 * k2; t.ear += k2;
+    t.air += k2;
+    t.fu += -0.45 * k2; t.fl += 0.35 * k2; t.ru += 0.25 * k2; t.rl += -0.25 * k2; t.rp += 0.3 * k2;
+  };
 }
 
 /** Lets tools (the gallery) put a gait at a known point of its cycle. */

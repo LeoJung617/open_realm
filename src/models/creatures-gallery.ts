@@ -9,11 +9,14 @@ import * as THREE from 'three';
 import { createHumanoid } from './humanoid';
 import { colored, matStandard, updateSurfaceLighting } from './materials';
 import { blob, roundedBox } from './util';
-import { createBoar, createDeer, createTroll } from './creatures';
+import { createBoar, createDeer } from './creatures-wild';
+import { createTroll } from './creatures-troll';
+import { createCrow } from './creatures-crow';
 import { createWolf } from './creatures-wolf';
 import { createHound } from './creatures-hound';
 import { createSpider } from './creatures-spider';
 import { createLurker } from './creatures-lurker';
+import { createBat } from './creatures-bat';
 import { setGaitPhase, type BeastAction, type BeastAnim, type BeastRig } from './creatures-kit';
 
 export interface GalleryView { pos: [number, number, number]; target: [number, number, number]; shadow: number }
@@ -56,8 +59,10 @@ const KINDS: Record<string, Kind> = {
   hound: { make: () => createHound(), game: 1, attack: 'bite', call: 'howl', walk: 1.6, run: 6.5 },
   spider: { make: () => createSpider(), game: 1, attack: 'bite', call: 'roar', walk: 1.5, run: 5.5 },
   lurker: { make: () => createLurker(), game: 1, attack: 'slam', call: 'roar', walk: 1.0, run: 3.6 },
+  bat: { make: () => createBat(), game: 1, attack: 'pounce', call: 'roar', walk: 2, run: 7.5 },
+  crow: { make: () => createCrow(), game: 1, attack: 'pounce', call: 'roar', walk: 0, run: 6 },
 };
-const ORDER = ['wolf', 'hollow', 'mother', 'deer', 'boar', 'troll', 'hound', 'spider', 'lurker'];
+const ORDER = ['wolf', 'hollow', 'mother', 'deer', 'boar', 'troll', 'hound', 'spider', 'lurker', 'bat'];
 
 type BStep = { action: BeastAction; dur: number; speed?: number };
 const BCYCLE: BStep[] = [
@@ -218,17 +223,32 @@ export function setupCreatureGallery(ctx: CreatureGalleryCtx): CreatureGallery {
     const toMan = (x: number, z: number): number => Math.atan2(-x, -z);
     const page = gm[1] || '1';
     if (page === '1') {
+      // wolves the way a fight shows them: wind-up, strike, leap, a run across the screen, a walk, a body
       spawn('wolf', -2.4, -1.6, toMan(-2.4, -1.6), { speed: 0, action: 'bite', actionT: 0.4 });
       spawn('wolf', 2.6, -0.4, toMan(2.6, -0.4), { speed: 0, action: 'bite', actionT: 0.55 });
-      spawn('hollow', 1.5, -3.4, toMan(1.5, -3.4), { speed: 0, action: 'pounce', actionT: 0.46 });
-      spawn('hollow', -4.6, -3.6, toMan(-4.6, -3.6) + 0.5, { speed: 7, action: 'idle', actionT: 0 }, 0.3);
-      spawn('mother', -0.6, -7.2, toMan(-0.6, -7.2), { speed: 0, action: 'howl', actionT: 0.6 });
-      spawn('wolf', 4.6, -3.2, 2.2, { speed: 0, action: 'dead', actionT: 1 });
+      spawn('wolf', 1.2, -3.2, toMan(1.2, -3.2), { speed: 0, action: 'pounce', actionT: 0.46 });
+      spawn('wolf', -4.4, -4.2, Math.PI / 2, { speed: 6.5, action: 'idle', actionT: 0 }, 0.3);
+      spawn('wolf', 4.6, -5.6, -Math.PI / 2, { speed: 1.6, action: 'idle', actionT: 0 }, 0.15);
+      spawn('hollow', -5.2, -1.2, Math.PI / 2 + 0.5, { speed: 7, action: 'idle', actionT: 0 }, 0.75);
+      spawn('mother', -0.6, -8.2, toMan(-0.6, -8.2), { speed: 0, action: 'howl', actionT: 0.6 });
+      spawn('wolf', 5.0, -2.6, 2.2, { speed: 0, action: 'dead', actionT: 1 });
     } else if (page === '2') {
-      spawn('troll', 0.4, -5.2, toMan(0.4, -5.2), { speed: 0, action: 'slam', actionT: 0.5 });
+      spawn('hound', -2.6, -1.4, toMan(-2.6, -1.4), { speed: 0, action: 'bite', actionT: 0.4 });
+      spawn('hound', -5.0, -4.0, Math.PI / 2, { speed: 7.6, action: 'idle', actionT: 0 }, 0.3);
+      spawn('wolf', -2.2, -5.4, Math.PI / 2, { speed: 0, action: 'idle', actionT: 0 });
+      spawn('spider', 2.8, -1.6, toMan(2.8, -1.6), { speed: 0, action: 'bite', actionT: 0.4 });
+      spawn('spider', 5.4, -5.0, toMan(5.4, -5.0), { speed: 5, action: 'idle', actionT: 0 }, 0.2);
+      spawn('bat', 0.9, -2.6, toMan(0.9, -2.6), { speed: 0, action: 'pounce', actionT: 0.28 });
+      spawn('bat', -1.0, -4.2, toMan(-1.0, -4.2), { speed: 0, action: 'idle', actionT: 0 });
+      const lk = spawn('lurker', 1.6, -6.4, toMan(1.6, -6.4), { speed: 0, action: 'slam', actionT: 0.6 });
+      lk.root.scale.setScalar(1.2);
+    } else {
+      spawn('troll', -2.4, -5.8, toMan(-2.4, -5.8), { speed: 0, action: 'slam', actionT: 0.58 });
+      spawn('troll', 3.0, -5.4, toMan(3.0, -5.4) - 0.9, { speed: 0, action: 'bite', actionT: 0.47 });
       spawn('boar', -3.6, -1.8, toMan(-3.6, -1.8), { speed: 0, action: 'bite', actionT: 0.4 });
-      spawn('deer', 4.6, -4.4, 1.9, { speed: 8, action: 'idle', actionT: 0 }, 0.2);
-      spawn('boar', 3.2, -0.6, toMan(3.2, -0.6) + 0.4, { speed: 6, action: 'idle', actionT: 0 }, 0.6);
+      spawn('boar', 2.6, -0.6, -Math.PI / 2, { speed: 6, action: 'idle', actionT: 0 }, 0.6);
+      spawn('deer', 5.6, -2.6, -Math.PI / 2, { speed: 8, action: 'idle', actionT: 0 }, 0.2);
+      spawn('deer', -5.6, -3.6, 0.6, { speed: 0, action: 'idle', actionT: 0 });
     }
     out = sv([0, 2.5, 7], [0, 1.0, -1.2], 14);
   }
@@ -262,7 +282,7 @@ export function setupCreatureGallery(ctx: CreatureGalleryCtx): CreatureGallery {
     }
     const cam = st[1] === 'seq' ? 'row' : st[3];
     const single = cam !== 'row';
-    const gap = Math.max(len, h * 0.8) * (st[2] === 'spider' || st[2] === 'bat' ? 1.5 : 1) + (single ? 0 : 0.5);
+    const gap = Math.max(len, h * 0.8) * (st[2] === 'spider' || st[2] === 'bat' || st[2] === 'crow' ? 1.5 : 1) + (single ? 0 : 0.5);
     const list = single ? poses.slice(0, 1) : poses;
     list.forEach(([anim, phase], i) => {
       const rig = kd.make();
