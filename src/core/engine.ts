@@ -24,12 +24,14 @@ const GradeShader = {
     uShadowTint: { value: new THREE.Vector3(0.9, 0.985, 1.09) },
     uHighTint: { value: new THREE.Vector3(1.06, 1.0, 0.92) },
     uGrain: { value: 0.012 },
+    /** the player's brightness setting: below 1 lifts the dark end, above 1 deepens it */
+    uGamma: { value: 1 },
   },
   vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse; uniform float uTime; uniform float uVignette; uniform float uDamage;
     uniform float uSaturation; uniform vec3 uLift; uniform vec3 uTint; uniform float uFade;
-    uniform float uContrast; uniform vec3 uShadowTint; uniform vec3 uHighTint; uniform float uGrain;
+    uniform float uContrast; uniform vec3 uShadowTint; uniform vec3 uHighTint; uniform float uGrain; uniform float uGamma;
     varying vec2 vUv;
     float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
     void main(){
@@ -45,6 +47,7 @@ const GradeShader = {
       float sat = (mx - mn) / (mx + 1e-4);
       col = mix(vec3(l), col, uSaturation + (1.0 - sat) * 0.12);
       col = col * uTint + uLift * (1.0 - col);
+      col = pow(max(col, vec3(0.0)), vec3(uGamma));
       vec2 d = vUv - 0.5;
       float v = smoothstep(0.85, 0.2, length(d) * (1.0 + uVignette));
       col *= mix(1.0, v, 0.9);

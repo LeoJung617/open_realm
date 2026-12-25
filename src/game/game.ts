@@ -541,6 +541,8 @@ export class Game {
     this.grass.setDensity(q === 'high' ? 1 : q === 'medium' ? 0.55 : 0);
     audio.setVolumes({ master: this.settings.master, music: this.settings.music, sfx: this.settings.sfx, ambient: this.settings.sfx });
     this.cam.sensitivity = 0.0024 * this.settings.sensitivity;
+    // brightness: 0.5 leaves the picture as designed; the ends lift or deepen the dark half
+    (this.engine.grade.uniforms as any).uGamma.value = 1.3 - 0.6 * Math.min(1, Math.max(0, this.settings.brightness ?? 0.5));
     localStorage.setItem('openrealm.settings', JSON.stringify(this.settings));
   }
 

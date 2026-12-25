@@ -6,7 +6,7 @@ import { createExplored } from '../logic/explore';
 
 /** pixel: how strongly the picture is drawn as pixel art (internal lines: off = native, soft 540, mid 360, hard 270) */
 export type PixelMode = 'off' | 'soft' | 'mid' | 'hard';
-export interface Settings { quality: 'low' | 'medium' | 'high'; master: number; music: number; sfx: number; sensitivity: number; showFps: boolean; pixel: PixelMode }
+export interface Settings { quality: 'low' | 'medium' | 'high'; master: number; music: number; sfx: number; sensitivity: number; showFps: boolean; pixel: PixelMode; /** 0 (darkest) .. 1 (brightest), 0.5 = as designed */ brightness: number }
 
 export interface QuestEntry { stage: string; status: 'active' | 'done' | 'failed' }
 
@@ -49,7 +49,7 @@ export interface GameState {
   dungeonsCleared: string[];
 }
 
-export const DEFAULT_SETTINGS: Settings = { quality: 'high', master: 0.8, music: 0.6, sfx: 0.9, sensitivity: 1, showFps: false, pixel: 'mid' };
+export const DEFAULT_SETTINGS: Settings = { quality: 'high', master: 0.8, music: 0.6, sfx: 0.9, sensitivity: 1, showFps: false, pixel: 'mid', brightness: 0.5 };
 
 export function createState(): GameState {
   const p = createProgress();
