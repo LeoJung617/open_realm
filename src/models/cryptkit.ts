@@ -619,7 +619,7 @@ function columnProp(t: CryptTheme, seed: number): Built {
   stone(b, chunk(1.2, 0.3, 1.2, seed, 0.02), tone(th.trim, 0.85), { p: [0, 0.15, 0] }, sh);
   stone(b, chunk(0.98, 0.26, 0.98, seed + 1, 0.02), th.trim, { p: [0, 0.42, 0] }, sh);
   const band = new THREE.Color(th.trim);
-  stone(b, ringColumn([{ y: 0.55, rx: 0.42 }, { y: 0.74, rx: 0.36 }, { y: 1.92, rx: 0.36 }, { y: 1.96, rx: 0.42 }, { y: 2.14, rx: 0.42 }, { y: 2.18, rx: 0.35 }, { y: 3.6, rx: 0.34 }, { y: 3.75, rx: 0.4 }, { y: 3.98, rx: 0.58 }], 8, 0, seed, false), th.walls[seed % 4], {
+  stone(b, ringColumn([{ y: 0.55, rx: 0.42 }, { y: 0.74, rx: 0.36 }, { y: 1.92, rx: 0.36 }, { y: 1.96, rx: 0.42 }, { y: 2.14, rx: 0.42 }, { y: 2.18, rx: 0.35 }, { y: 3.6, rx: 0.34 }, { y: 3.75, rx: 0.4 }, { y: 3.98, rx: 0.58 }], 8, 0, seed, false), tone(th.walls[seed % 4], 1.3), {
     r: [0, Math.PI / 8, 0], jitter: 0.04,
     faceColor: (c, _n, _f, out) => { if (c.y > 1.9 && c.y < 2.2) out.lerp(band, 0.7); else out.multiplyScalar(0.9 + 0.2 * noise3(c.x * 3, c.y * 0.8, c.z * 3, seed)); },
   });

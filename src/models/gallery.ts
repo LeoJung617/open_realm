@@ -446,6 +446,9 @@ if (/^(wp|poi|crypt)/.test(view)) {
     ['cart0', () => PR.createBrokenCart(1, 0)], ['cart1', () => PR.createBrokenCart(1, 1)], ['boat', () => PR.createBoatWreck(1)],
     ['debris0', () => PR.createBattleDebris(1)], ['debris1', () => PR.createBattleDebris(2)], ['banner', () => PR.createTornBanner(1)],
     ['hut', () => PR.createHermitHut(1)], ['well', () => PR.createDryWell(1)],
+    ['statue0', () => PR.createStatue(1, 0)], ['statue1', () => PR.createStatue(1, 1)], ['statue2', () => PR.createStatue(1, 2)],
+    ['firering', () => PR.createFireRing(1, true)], ['bedroll', () => PR.createBedroll(1)], ['tent', () => PR.createTornTent(1)],
+    ['pedestal', () => PR.createRelicPedestal(1)], ['wisp', () => PR.createWispLantern(1)],
   ];
   const rows: { cx: number; w: number; h: number; d: number }[] = [];
   const spots: Record<string, { x: number; z: number; w: number; h: number; d: number }> = {};
@@ -493,6 +496,49 @@ if (/^(wp|poi|crypt)/.test(view)) {
     }
   }
   if (VIEWS[name]) VIEWS[view] = VIEWS[name];
+
+  // ---- POI sets: poi-<place id>[-q|-far] stands one place as the game builds it; poicheck builds all and logs the checks
+  const poiCheck = (id: string, built: ReturnType<typeof PR.createPoiFor>): string => {
+    let tris = 0, maxR = 0, top = 0;
+    const near: Record<string, number> = {};
+    const A = built.anchors, v = new THREE.Vector3();
+    built.object.updateMatrixWorld(true);
+    built.object.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      const pos = m.geometry.attributes.position;
+      tris += (m.geometry.index ? m.geometry.index.count : pos.count) / 3;
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i);
+        top = Math.max(top, v.y);
+        if (v.y > 0.3) maxR = Math.max(maxR, Math.hypot(v.x, v.z));
+        for (const k of ['stone', 'dig']) if (v.y > 0.3 && Math.hypot(v.x - A[k].position.x, v.z - A[k].position.z) < 0.8) near[k] = (near[k] ?? 0) + 1;
+      }
+    });
+    const bad: string[] = [];
+    const free = (label: string, x: number, z: number, pad: number) => { for (const c of built.colliders) if (Math.hypot(c.x - x, c.z - z) < c.r + pad) { bad.push(`${label} in collider (${c.x.toFixed(1)},${c.z.toFixed(1)},${c.r.toFixed(1)})`); break; } };
+    for (const k of Object.keys(A)) free(k, A[k].position.x, A[k].position.z, k === 'door' || k === 'altar' ? 0.45 : 0.6);
+    if (A.door) free('door+2.2', A.door.position.x, A.door.position.z + 2.2, 0.45);
+    free('centre-front', 0, 2.5, 0.45);
+    for (const k of Object.keys(near)) bad.push(`${near[k]} verts over ${k} spot`);
+    const an = Object.keys(A).map((k) => `${k}(${A[k].position.x.toFixed(1)},${A[k].position.z.toFixed(1)})`).join(' ');
+    return `[c3] ${id}: tris ${tris} meshes ${built.object.children.filter((c) => (c as THREE.Mesh).isMesh).length} r ${maxR.toFixed(1)} h ${top.toFixed(1)} fp ${built.footprint.w}x${built.footprint.d} col ${built.colliders.length} fires ${built.fires.length} | ${an}${bad.length ? ' | !! ' + bad.join('; ') : ''}`;
+  };
+  if (name === 'poicheck') {
+    for (const id of Object.keys(PR.POI_KIND)) console.log(poiCheck(id, PR.createPoiFor(id)));
+    VIEWS[view] = { pos: [OX, 5, 12], target: [OX, 1, 0], shadow: 16 };
+  }
+  const pm = /^poi-([a-z_]+?)(-q|-far|-top)?$/.exec(name);
+  if (pm) {
+    const built = PR.createPoiFor(pm[1]);
+    const cx = OX - 60;
+    add(built.object, cx, 0, 0);
+    console.log(poiCheck(pm[1], built));
+    figure(cx + 1.3, 2.8, 2.6);
+    for (const f of built.fires) fireLights.push({ x: cx + f.x, y: f.y + 0.2, z: f.z, color: 0xff8a3a, power: 6 * (0.5 + f.scale), reach: 12 });
+    const cams: Record<string, [number, number, number]> = { '': [cx, 6.5, 11.5], '-q': [cx + 9, 6, 8.5], '-far': [cx + 6, 9, 40], '-top': [cx, 30, 0.1] };
+    VIEWS[view] = { pos: cams[pm[2] ?? ''], target: [cx, pm[2] === '-far' ? 2.5 : 1.4, pm[2] === '-far' ? 0 : -1.2], shadow: 22 };
+  }
 
   // ---- crypt kit: a test dungeon assembled like the runtime does, lit like the runtime lights it
   const cm = /^crypt(?:-(sunken|frost|barrow))?(?:-(b|c|top))?$/.exec(view);

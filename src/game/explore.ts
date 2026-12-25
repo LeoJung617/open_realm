@@ -32,7 +32,8 @@ export type PoiBuilt = Built & {
 };
 /** The models this system stands in the world (the prop set supplies them). */
 export interface ExploreKit {
-  poi(type: PoiType, seed: number): PoiBuilt;
+  /** `id` lets the prop set pick the variant written for that very place */
+  poi(type: PoiType, seed: number, id?: string): PoiBuilt;
   digMound(seed: number): Built;
   dugHole(seed: number): Built;
   loreStone(seed: number): Built & { glow?: THREE.Object3D };
@@ -102,7 +103,7 @@ export class Exploring {
   /** Stands one place in the world. Also used by tests to add a place while the game runs. */
   addPoi(def: PoiDef): void {
     const g = this.g;
-    const built = this.kit.poi(def.type, hashStr(def.id));
+    const built = this.kit.poi(def.type, hashStr(def.id), def.id);
     const y = groundHeight(def.x, def.z), rot = def.rot ?? 0;
     built.object.position.set(def.x, y, def.z);
     built.object.rotation.y = rot;
