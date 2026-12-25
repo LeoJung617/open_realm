@@ -10,6 +10,7 @@ import { Vegetation } from '../world/vegetation';
 import { GrassSystem } from '../world/grass';
 import { buildSettlements, type Settlements } from '../world/settlements';
 import { FX } from '../fx/particles';
+import { bodyFxWarmup } from '../fx/bodyfx';
 import { Player } from '../entities/player';
 import { Npc, NPCS } from '../entities/npc';
 import { Enemy } from '../entities/enemy';
@@ -80,6 +81,8 @@ export class Game {
   wardT = 0;
   ward = 0;
   slowMo = 1;
+  /** seconds (real time) the world still stands almost still after a landed hit */
+  hitstopT = 0;
   private musicMood = '';
   lantern = new THREE.PointLight(0xffb070, 0, 16, 1.4);
   lightPool!: LightPool;
@@ -133,7 +136,10 @@ export class Game {
     await progress(0.95, '불을 지피는 중');
     this.engine.onUpdate((dt, t) => this.update(dt, t));
     this.player.placeAt(LOC.ashford.x, LOC.ashford.z + 60);
+    const warm = bodyFxWarmup();
+    scene.add(warm);
     await this.warmShaders();
+    scene.remove(warm);
   }
 
   /**
@@ -478,6 +484,7 @@ export class Game {
     this.time = t;
     const realDt = dt;
     dt *= this.slowMo;
+    if (this.hitstopT > 0) { this.hitstopT -= realDt; dt *= 0.04; }
     const input = this.input;
 
     if (this.mode === 'title' || this.mode === 'story' || this.mode === 'loading') {
@@ -576,6 +583,7 @@ export class Game {
     this.veg.update(t, camPos, this.weatherFx.wind);
     this.grass.update(t, ppos, ppos, this.weatherFx.wind);
     const ffZone = Math.max(regionMasks(ppos.x, ppos.z).bog, 0.5 * (1 - regionMasks(ppos.x, ppos.z).snow));
+    this.fx.setView(this.engine.renderer.domElement.height, this.engine.pixelLines > 0);
     this.fx.update(realDt, t, camPos, this.weatherFx.rain, this.sky.night, ffZone);
     this.updateFires(realDt);
     for (const b of this.settle.windmillBlades) b.rotation.z += realDt * (0.4 + this.weatherFx.wind * 0.8);
@@ -659,13 +667,29 @@ export class Game {
     e.dispose();
   }
 
+  /** The white blink of a hit, and the dead burning away to ash (the void leaves no bodies). */
   cleanupEnemies(dt: number) {
     for (const e of [...this.enemies]) {
-      if (e.state === 'dead') {
-        e.deadT += dt;
-        if (e.deadT > 12) this.removeEnemy(e);
-        else if (e.deadT > 9) e.root.position.y -= dt * 0.4;
+      e.bodyFx.flash(e.hitFlash > 0.07);
+      if (e.state !== 'dead') continue;
+      e.deadT += dt;
+      // fall first, then char and crumble; the great ones take longer
+      const start = e.isBoss ? 1.6 : 0.75, dur = e.isBoss ? 3.2 : 1.5;
+      if (e.deadT < start) continue;
+      const hollow = e.def.faction === 'hollow' || !!e.def.undead;
+      const ember = hollow ? 0x9a4dff : 0xff6a1a;
+      if (!e.bodyFx.isAsh) e.bodyFx.startAsh(ember);
+      const k = Math.min(1, (e.deadT - start) / dur);
+      e.bodyFx.setAsh(k * k * (3 - 2 * k));
+      if (e.root.visible && k < 0.9) {
+        const r = Math.max(e.radius, e.height * 0.45) * (e.isBoss ? 1.3 : 1);
+        const n = Math.min(4, Math.ceil(dt * 60 * (e.isBoss ? 1.6 : 0.8) * (0.4 + k)));
+        for (let i = 0; i < n; i++) {
+          const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * r;
+          this.fx.ash(e.pos.x + Math.cos(a) * d, e.pos.y + 0.15 + Math.random() * 0.55, e.pos.z + Math.sin(a) * d, 1, ember);
+        }
       }
+      if (k >= 1) this.removeEnemy(e);
     }
   }
 

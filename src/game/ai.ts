@@ -163,7 +163,7 @@ export function updateAI(g: Game, e: Enemy, dt: number) {
     }
   }
   e.integrate(dt);
-  // hit flash: tint emissive briefly by scaling
+  // a struck body swells a touch (the white blink itself is done in Game.cleanupEnemies)
   const s = e.hitFlash > 0 ? 1 + e.hitFlash * 0.4 : 1;
   e.root.scale.setScalar(s * 1);
   e.animate(dt);

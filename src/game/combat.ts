@@ -87,10 +87,9 @@ export class Combat {
     if (whirl) g.fx.ring(pl.pos.x, pl.pos.y + 0.6, pl.pos.z, 0xd8d0c0, 1.2, 30);
   }
 
+  /** Freezes the fight for a blink so a hit lands with weight. Counted in real time by the game loop. */
   hitstop(s: number) {
-    const g = this.g;
-    g.slowMo = 0.08;
-    setTimeout(() => { g.slowMo = 1; }, s * 1000);
+    this.g.hitstopT = Math.max(this.g.hitstopT, s);
   }
 
   /** Central damage function for player → enemy */
@@ -135,6 +134,13 @@ export class Combat {
     else if (e.def.armor > 18) { audio.play('hitArmor', { volume: 0.6 }); g.fx.sparks(hitPos.x, hitPos.y, hitPos.z, 8); g.fx.blood(hitPos.x, hitPos.y, hitPos.z, 4, e.def.faction === 'hollow' ? 0x3a1060 : 0x6a0a0a); }
     else { audio.play('hitFlesh', { volume: 0.7 }); g.fx.blood(hitPos.x, hitPos.y, hitPos.z, 10, e.def.faction === 'hollow' ? 0x3a1060 : 0x6a0a0a); }
     g.floatAt(hitPos, String(amount), sneak ? 'sneak' : r.crit ? 'crit' : '');
+    if (r.crit || sneak) {
+      // a critical hit must be felt, not read: longer freeze, harder shake, a star of shards, a ringing blade
+      g.fx.crit(hitPos.x, hitPos.y, hitPos.z);
+      this.hitstop(0.11);
+      g.cam.addShake(0.45);
+      audio.play('parry', { volume: 0.35, pitch: 1.5 });
+    }
     if (sneak) { g.ui.notify(`은신 공격! ×${(g.mods.sneakMult * daggerBonus * uniqueSneak).toFixed(1)}`, '', 2); g.gainXp('stealth', XP_REWARDS.sneakAttack ?? 15); }
     // skill xp
     g.gainXp(o.skill, (o.skill === 'destruction' ? (XP_REWARDS.spellHit ?? 4) : XP_REWARDS.hit) * (1 + e.level * 0.15));
@@ -150,7 +156,12 @@ export class Combat {
     e.setState('dead');
     e.vel.set(0, 0, 0);
     g.state.stats.kills++;
+    g.state.kills[e.def.id] = (g.state.kills[e.def.id] ?? 0) + 1;
     if (sneak) g.state.stats.sneakKills++;
+    // the killing blow: one long frozen white frame
+    e.hitFlash = Math.max(e.hitFlash, 0.2);
+    this.hitstop(e.isBoss ? 0.28 : 0.1);
+    g.cam.addShake(e.isBoss ? 0.9 : 0.3);
     g.gainXp(skill as any, XP_REWARDS.kill ?? 10);
     if (g.stats.uniques.includes('killMana')) g.state.mp = Math.min(g.maxMp, g.state.mp + 15);
     audio.play(e.def.model.includes('olf') ? 'wolfYelp' : e.human ? 'humanDeath' : e.def.model === 'troll' ? 'trollRoar' : 'wolfYelp', { volume: 0.8 });

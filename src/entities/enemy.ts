@@ -5,6 +5,7 @@ import type { EnemyDef } from '../data/enemies';
 import { groundHeight, isWalkable } from '../logic/world';
 import { resolveCircle } from '../game/collision';
 import { lerpAngle } from './player';
+import { BodyFx } from '../fx/bodyfx';
 
 export type AIState = 'idle' | 'wander' | 'alert' | 'chase' | 'attack' | 'flee' | 'stagger' | 'dead' | 'return' | 'parley' | 'sleep';
 export type AttackKind = 'melee' | 'heavy' | 'ranged' | 'slam' | 'pounce' | 'bolt' | 'volley';
@@ -53,6 +54,8 @@ export class Enemy {
   ally = false; // fights for the player
   target: Enemy | null = null;
   lootDropped = false;
+  /** white blink when struck, ash when dead */
+  bodyFx = new BodyFx(this.root);
   private animAction: string = 'idle';
   private animT = 0;
 
@@ -169,5 +172,5 @@ export class Enemy {
     else if (this.beast) this.beast.update(dt * frozenScale, { speed, action: (this.state === 'sleep' ? 'dead' : action) as BeastAction, actionT: this.state === 'sleep' ? 0.15 : t });
   }
 
-  dispose() { this.human?.dispose(); this.beast?.dispose(); }
+  dispose() { this.bodyFx.dispose(); this.human?.dispose(); this.beast?.dispose(); }
 }

@@ -20,6 +20,8 @@ export function toSave(s: GameState): SaveData {
     spells: s.spells,
     lastCamp: s.lastCamp,
     savedAt: Date.now(),
+    explored: s.explored, relics: s.relics, dug: s.dug, secrets: s.secrets, boons: s.boons,
+    kills: s.kills, dungeon: s.dungeon, dungeonsCleared: s.dungeonsCleared,
     ...( { hotbar: s.hotbar, readNotes: s.readNotes } as any),
   };
 }
@@ -44,6 +46,12 @@ export function fromSave(d: SaveData, raw: any): GameState {
   s.lastCamp = d.lastCamp ?? 'camp_ashford';
   if (Array.isArray(raw?.hotbar) && raw.hotbar.length === 4 && raw.hotbar.every((x: unknown) => x === null || typeof x === 'string')) s.hotbar = raw.hotbar;
   if (Array.isArray(raw?.readNotes)) s.readNotes = raw.readNotes.filter((x: unknown) => typeof x === 'string');
+  // exploration and secrets: absent in saves made before them, so each falls back to a fresh value
+  if (d.explored && d.explored.length === s.explored.length) s.explored = d.explored;
+  s.relics = d.relics ?? []; s.dug = d.dug ?? []; s.secrets = d.secrets ?? []; s.boons = d.boons ?? [];
+  s.kills = d.kills ?? {};
+  s.dungeon = d.dungeon ?? null;
+  s.dungeonsCleared = d.dungeonsCleared ?? [];
   s.started = true;
   return s;
 }

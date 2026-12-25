@@ -18,11 +18,14 @@ export class ParticleSystem {
     this.geo.setAttribute('psize', new THREE.BufferAttribute(this.siz, 1).setUsage(THREE.DynamicDrawUsage));
     this.geo.setAttribute('palpha', new THREE.BufferAttribute(this.alp, 1).setUsage(THREE.DynamicDrawUsage));
     const mat = new THREE.ShaderMaterial({
-      uniforms: { uScale: { value: 600 } },
+      uniforms: { uScale: { value: 600 }, uHard: { value: 0 } },
       vertexShader: `attribute vec3 pcolor; attribute float psize; attribute float palpha; varying vec3 vC; varying float vA; uniform float uScale;
         void main(){ vC = pcolor; vA = palpha; vec4 mv = modelViewMatrix * vec4(position,1.0); gl_Position = projectionMatrix * mv; gl_PointSize = psize * uScale / max(0.5, -mv.z); }`,
-      fragmentShader: `varying vec3 vC; varying float vA;
-        void main(){ vec2 c = gl_PointCoord - 0.5; float d = length(c); if (d > 0.5) discard; float a = ${soft ? 'smoothstep(0.5, 0.0, d)' : '1.0 - step(0.45, d)'};
+      fragmentShader: `varying vec3 vC; varying float vA; uniform float uHard;
+        void main(){ vec2 c = gl_PointCoord - 0.5; float d = length(c); float a = ${soft ? 'smoothstep(0.5, 0.0, d)' : '1.0 - step(0.45, d)'};
+        // pixel-art look: a small diamond of whole pixels with a brighter core instead of a soft disc
+        if (uHard > 0.5) { d = abs(c.x) + abs(c.y); a = d < 0.26 ? 1.0 : 0.5; }
+        if (d > 0.5) discard;
         gl_FragColor = vec4(vC, a * vA); }`,
       transparent: true, depthWrite: false,
       blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
@@ -30,6 +33,13 @@ export class ParticleSystem {
     this.points = new THREE.Points(this.geo, mat);
     this.points.frustumCulled = false;
     this.points.renderOrder = 5;
+  }
+
+  /** Point size follows the picture height (in drawn pixels); `hard` switches to whole-pixel shapes. */
+  setView(heightPx: number, hard: boolean) {
+    const u = (this.points.material as THREE.ShaderMaterial).uniforms;
+    u.uScale.value = heightPx * (hard ? 0.83 : 0.556);
+    u.uHard.value = hard ? 1 : 0;
   }
 
   emit(o: { x: number; y: number; z: number; vx?: number; vy?: number; vz?: number; life: number; size: number; size1?: number; color: THREE.Color | number; drag?: number; grav?: number; spread?: number; vspread?: number; alpha?: number }) {
@@ -146,6 +156,16 @@ export class FX {
       this.glow.emit({ x, y: y + 0.3, z, vx: Math.cos(a) * radius * 2.2, vz: Math.sin(a) * radius * 2.2, vy: 0.4, life: 0.45, size: 0.4, size1: 0.05, color, drag: 2.5 });
     }
   }
+  /** Flakes of ash drifting up from a burning body, with a few live embers of the given colour. */
+  ash(x: number, y: number, z: number, n = 4, ember = 0xff7a2a) {
+    for (let i = 0; i < n; i++) this.smoke.emit({ x, y, z, spread: 1.1, vspread: 0.7, vy: 1.0, life: 1.4, size: 0.13, size1: 0.04, color: Math.random() < 0.5 ? 0x191716 : 0x3b3734, drag: 1.1, grav: -0.5, alpha: 0.95 });
+    if (Math.random() < 0.7) this.glow.emit({ x, y, z, spread: 0.9, vspread: 0.6, vy: 1.7, life: 1.0, size: 0.075, size1: 0.02, color: ember, drag: 0.7, grav: -0.3 });
+  }
+  /** A short star of bright shards: the mark of a critical hit. */
+  crit(x: number, y: number, z: number) {
+    for (let i = 0; i < 14; i++) this.glow.emit({ x, y, z, spread: 13, vspread: 11, life: 0.22, size: 0.16, size1: 0.03, color: i % 3 ? 0xfff3c4 : 0xffb347, drag: 5 });
+  }
+  setView(heightPx: number, hard: boolean) { this.glow.setView(heightPx, hard); this.smoke.setView(heightPx, hard); }
   hollowWisp(x: number, y: number, z: number) {
     this.glow.emit({ x: x + (Math.random() - 0.5) * 0.8, y: y + Math.random(), z: z + (Math.random() - 0.5) * 0.8, vy: 0.8, spread: 0.3, life: 1.2, size: 0.18, size1: 0.02, color: Math.random() < 0.5 ? 0x9a4dff : 0x4a1a8a, drag: 0.5 });
   }
