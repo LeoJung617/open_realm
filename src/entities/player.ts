@@ -5,10 +5,10 @@ import { resolveCircle } from '../game/collision';
 import type { Input } from '../core/input';
 import type { ThirdPersonCamera } from '../game/camera';
 
-export type PlayerAction = 'none' | 'attack1' | 'attack2' | 'attack3' | 'heavy' | 'cast' | 'bow' | 'roll' | 'hit' | 'dead' | 'interact';
+export type PlayerAction = 'none' | 'attack1' | 'attack2' | 'attack3' | 'heavy' | 'cast' | 'bow' | 'roll' | 'hit' | 'dead' | 'interact' | 'dig';
 export type WeaponMode = 'melee' | 'bow' | 'staff';
 
-const ACTION_TIME: Record<string, number> = { attack1: 0.5, attack2: 0.5, attack3: 0.65, heavy: 0.95, cast: 0.55, roll: 0.62, hit: 0.38, interact: 0.6 };
+const ACTION_TIME: Record<string, number> = { attack1: 0.5, attack2: 0.5, attack3: 0.65, heavy: 0.95, cast: 0.55, roll: 0.62, hit: 0.38, interact: 0.6, dig: 1.1 };
 const STRIKE_AT: Record<string, number> = { attack1: 0.42, attack2: 0.42, attack3: 0.5, heavy: 0.55, cast: 0.45 };
 
 export interface PlayerHooks {
@@ -173,7 +173,7 @@ export class Player {
       const f = new THREE.Vector3(Math.sin(this.facing), 0, Math.cos(this.facing));
       const lunge = this.actionT < 0.25 ? 2.2 : 0.3;
       desired = f.multiplyScalar(lunge);
-    } else if (this.action === 'hit' || this.action === 'dead' || this.action === 'cast' || this.action === 'interact') {
+    } else if (this.action === 'hit' || this.action === 'dead' || this.action === 'cast' || this.action === 'interact' || this.action === 'dig') {
       desired.set(0, 0, 0);
     }
     const accel = this.action === 'roll' ? 30 : 14;
@@ -222,6 +222,8 @@ export class Player {
     switch (this.action) {
       case 'attack1': case 'attack2': case 'attack3': case 'heavy': case 'roll': case 'hit': case 'cast': case 'interact':
         anim = this.action; at = Math.min(1, this.actionT / (ACTION_TIME[this.action] ?? 0.5)); break;
+      // the spade is part of the body's own digging motion
+      case 'dig': anim = 'dig' as HumanAction; at = Math.min(1, this.actionT / ACTION_TIME.dig); break;
       case 'bow': anim = 'bowDraw'; at = this.bowCharge; break;
       case 'dead': anim = 'dead'; at = Math.min(1, this.actionT / 1.2); break;
       default:

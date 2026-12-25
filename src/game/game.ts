@@ -16,6 +16,7 @@ import { Dungeons } from './dungeon';
 import { Exploring } from './explore';
 import { createCryptKit } from '../models/cryptkit';
 import { relicStats } from '../logic/secrets';
+import { SHRINES } from '../data/secrets';
 import { gainSurveyXp, SURVEY_NAME, SURVEY_XP } from '../logic/survey';
 import { RELIC_MAP, type RelicMods } from '../data/relics';
 import { Player } from '../entities/player';
@@ -254,16 +255,16 @@ export class Game {
   }
 
   /** Starts a timed deed. The wanderer stands still until it ends; `tick` runs every frame with progress 0..1. */
-  startChannel(label: string, dur: number, onDone: () => void, o: { onCancel?: () => void; tick?: (dt: number, frac: number) => void } = {}) {
+  startChannel(label: string, dur: number, onDone: () => void, o: { onCancel?: () => void; tick?: (dt: number, frac: number) => void; anim?: 'interact' | 'dig' } = {}) {
     this.cancelChannel();
-    this.channel = { label, t: 0, dur: Math.max(0.1, dur), onDone, onCancel: o.onCancel, tick: o.tick };
+    this.channel = { label, t: 0, dur: Math.max(0.1, dur), onDone, onCancel: o.onCancel, tick: o.tick, anim: o.anim ?? 'interact' };
     this.player.crouching = false;
   }
   cancelChannel() {
     const c = this.channel;
     if (!c) return;
     this.channel = null;
-    if (this.player.action === 'interact') this.player.action = 'none';
+    if (this.player.action === 'interact' || this.player.action === 'dig') this.player.action = 'none';
     c.onCancel?.();
   }
   private updateChannel(dt: number, controls: boolean) {
@@ -273,7 +274,7 @@ export class Game {
     const moved = inp.isDown('forward') || inp.isDown('back') || inp.isDown('left') || inp.isDown('right') || Math.hypot(inp.touchMove.x, inp.touchMove.y) > 0.3;
     if (!controls || moved || pl.dead || pl.action === 'hit' || pl.action === 'roll' || inp.wasPressed('attack') || inp.wasPressed('menu')) { this.cancelChannel(); return; }
     // the working motion, over and over
-    if (pl.action === 'none') pl.startAction('interact');
+    if (pl.action === 'none') pl.startAction(c.anim);
     c.t += dt;
     c.tick?.(dt, Math.min(1, c.t / c.dur));
     if (c.t >= c.dur) {
@@ -335,6 +336,19 @@ export class Game {
     this.gainSurvey(SURVEY_XP.relic);
     this.recalcStats();
     return true;
+  }
+
+  /** The shrine boons the wanderer carries, as small icons over the belt (built again only when one is taken). */
+  private buffList: { icon: string; label: string }[] = [];
+  private buffKey = '';
+  private boonBuffs() {
+    const key = this.state.boons.join(',');
+    if (key !== this.buffKey) {
+      this.buffKey = key;
+      const all = SHRINES.flatMap((sh) => sh.boons);
+      this.buffList = this.state.boons.map((id) => { const b = all.find((x) => x.id === id); return { icon: 'poi_shrine', label: b ? `${b.name} — ${b.desc}` : id }; });
+    }
+    return this.buffList;
   }
 
   flag(f: string) { return !!this.state.flags[f]; }
@@ -920,6 +934,7 @@ export class Game {
       maxHp: this.maxHp, maxMp: this.maxMp, maxSp: this.maxSp, shards: shardCount(this.state.flags),
       channel: ch ? { label: ch.label, frac: Math.min(1, ch.t / ch.dur) } : null,
       senseCd: this.explore.senseWait, indoor: inside ? inside.name : null, hidden: this.explore.hidden(),
+      buffs: this.boonBuffs(),
     };
     this.ui.updateHud(hud);
     // world overlays
@@ -1039,7 +1054,7 @@ export class Game {
   }
 }
 
-interface Channel { label: string; t: number; dur: number; onDone: () => void; onCancel?: () => void; tick?: (dt: number, frac: number) => void }
+interface Channel { label: string; t: number; dur: number; onDone: () => void; onCancel?: () => void; anim: 'interact' | 'dig'; tick?: (dt: number, frac: number) => void }
 
 const HAZE: [keyof ReturnType<typeof regionMasks>, number, number][] = [
   ['bog', 0x6c7044, 1], ['snow', 0x8494a8, 0.55], ['castle', 0x3a2a52, 1.15], ['forest', 0x4a5644, 0.5],

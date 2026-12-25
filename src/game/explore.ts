@@ -270,12 +270,14 @@ export class Exploring {
     if (countOf(st.inventory, SHOVEL_ITEM) <= 0) { g.ui.notify(EXPLORE_TEXT.noSpade, 'warn', 4); audio.play('error'); return; }
     if (g.inCombat > 0 && g.enemies.some((e) => e.alive && e.hostile && e.awareness >= 1 && e.pos.distanceTo(p) < 18)) { g.ui.notify(EXPLORE_TEXT.notNow, 'warn', 3); audio.play('error'); return; }
     g.player.facing = Math.atan2(r.def.x - p.x, r.def.z - p.z);
-    let beat = 0;
+    // one bite of the spade per stroke of the digging motion (it drives in a third of the way through)
+    let beat = 0.3;
     g.startChannel(EXPLORE_TEXT.digging, digDuration(r.def, surveyMods(st.progress)), () => this.finishDig(r), {
+      anim: 'dig',
       tick: (dt, frac) => {
         beat -= dt;
         if (beat > 0) return;
-        beat = 0.62;
+        beat = 1.1;
         audio.play('dig', { volume: 0.75 });
         g.fx.dust(r.def.x, r.y + 0.1, r.def.z, 6);
         if (r.mound) r.mound.object.scale.y = 1 - frac * 0.6;
