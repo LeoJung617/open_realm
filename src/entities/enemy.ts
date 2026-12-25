@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createHumanoid, type HumanoidRig, type HumanAction } from '../models/humanoid';
+import { createHumanoid, createGhoul, createWraith, createCultist, createCryptGuardian, type HumanoidRig, type HumanAction } from '../models/humanoid';
 import { createWolf, createDeer, createBoar, createTroll, type BeastRig, type BeastAction } from '../models/creatures';
 import type { EnemyDef } from '../data/enemies';
 import type { EliteMod } from '../data/elites';
@@ -101,6 +101,17 @@ export class Enemy {
       case 'bandit': this.human = createHumanoid({ tunic: 0x4a3a2a, pants: 0x2e2a24, hairStyle: 'hood', helmet: 'hood', armor: 'leather', cape: null, skin: 0xc8956c, beard: Math.random() < 0.5, bulk: 1.1 }); this.human.setWeapon(Math.random() < 0.5 ? 'axe' : 'sword'); break;
       case 'banditArcher': this.human = createHumanoid({ tunic: 0x3a4a2a, pants: 0x2e2a24, helmet: 'hood', armor: 'leather', cape: null, skin: 0xd1a07a }); this.human.setWeapon('bow'); break;
       case 'skeleton': this.human = createHumanoid({ skeleton: true, glowEyes: 0x6ad0ff }); this.human.setWeapon('sword', 0x7a7a70); this.human.setShield(true, 0x4a3a2a); break;
+      case 'skeletonArcher': this.human = createHumanoid({ skeleton: true, variant: 'archer', glowEyes: 0x6ad0ff, scale: s }); this.human.setWeapon('bow'); break;
+      case 'skeletonChampion': this.human = createHumanoid({ skeleton: true, variant: 'champion', glowEyes: 0xff6a3a, scale: s }); this.human.setWeapon('greatsword', 0x7a7a70); break;
+      case 'ghoul': this.human = createGhoul({ scale: s, seed: (Math.random() * 1e6) | 0 }); break;
+      // the lamp keeper is a wraith that carries its own light: warm where the others are cold
+      case 'wraith': this.human = def.id === 'lampKeeper' ? createWraith({ scale: s, tint: 0x5a4a3a, glow: 0xffb24a }) : createWraith({ scale: s }); break;
+      case 'cultist': this.human = createCultist({ scale: s, seed: (Math.random() * 1e6) | 0 }); break;
+      // the tomb warden stands in the frost: pale plate and a cold light, with a shield the crypt's keeper lacks
+      case 'guardian':
+        if (def.id === 'tombWarden') { this.human = createCryptGuardian({ scale: s, tint: 0x4a5a6c, glow: 0x9fd8ff }); this.human.setShield(true); }
+        else this.human = createCryptGuardian({ scale: s });
+        break;
       case 'witch': this.human = createHumanoid({ robe: true, tunic: 0x2f3a24, helmet: 'hood', hairStyle: 'long', hair: 0x8a8a7a, skin: 0x9aa58a, glowEyes: 0x7aff6a, scale: s }); this.human.setWeapon('staff', 0x3a2a1a); break;
       case 'knight': this.human = createHumanoid({ armor: 'plate', helmet: 'helm', cape: 0x241a30, tunic: 0x2a2a34, glowEyes: 0xa060ff, scale: s, bulk: 1.2 }); this.human.setWeapon('greatsword', 0x9090a0); break;
       case 'king': this.human = createHumanoid({ armor: 'plate', helmet: 'crown', cape: 0x3a1050, tunic: 0x1a1020, glowEyes: 0xb070ff, skin: 0x8a8090, scale: s, bulk: 1.3, beard: true, hair: 0xbababa }); this.human.setWeapon('greatsword', 0x504060); break;
