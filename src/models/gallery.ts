@@ -8,7 +8,9 @@ import { SceneAOPass } from '../core/scenepass';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { createNatureGeometries } from './nature';
 import { createHumanoid, type HumanAction, type HumanAnim, type HumanoidOptions, type HumanoidRig, type WeaponKind } from './humanoid';
-import { createBoar, createDeer, createTroll, createWolf, type BeastAction, type BeastRig } from './creatures';
+import { createWolf } from './creatures';
+import { setupCreatureGallery } from './creatures-gallery';
+import { setupHumanoidGallery } from './humanoid-gallery';
 import * as S from './structures';
 import { colored, matMetal, matStandard, type SurfaceKind } from './materials';
 import { blob, countTris, rng, roundedBox, shadeFaces } from './util';
@@ -333,64 +335,8 @@ POSES.forEach((p, i) => {
   rigs.push({ rig, offset: 0, script: [], frozen: p });
 });
 
-// creatures
-type BStep = { action: BeastAction; dur: number; speed?: number };
-const BCYCLE: BStep[] = [
-  { action: 'idle', dur: 2 }, { action: 'idle', dur: 2, speed: 1.5 }, { action: 'idle', dur: 2, speed: 4 }, { action: 'idle', dur: 2, speed: 9 },
-  { action: 'bite', dur: 0.7 }, { action: 'pounce', dur: 1.0 }, { action: 'howl', dur: 2.2 }, { action: 'hit', dur: 0.5 }, { action: 'roar', dur: 1.4 }, { action: 'slam', dur: 1.3 }, { action: 'dead', dur: 1.6 }, { action: 'dead', dur: 1 },
-];
-const beasts: { rig: BeastRig; offset: number }[] = [];
-const beastDefs: [() => BeastRig, number, number][] = [
-  [() => createWolf(), 17, 0],
-  [() => createWolf({ hollow: true, glowEyes: 0xa060ff }), 19.5, 0],
-  [() => createWolf({ fur: 0x8a8580, hollow: true, glowEyes: 0xff9a3a, scale: 1.6 }), 22.5, -1],
-  [() => createDeer(), 25.5, 0],
-  [() => createBoar(), 28, 0],
-  [() => createTroll(), 31.5, -0.5],
-];
-beastDefs.forEach(([f, x, z], i) => {
-  const rig = f();
-  add(rig.root, x, z, 0, rig.root.name);
-  beasts.push({ rig, offset: i * 0.9 });
-});
-
-// creature studio (built only for its views): /gallery.html?view=bst-<kind>-<side|q|front|face|row>
-// a row of frozen poses facing +x at z=12: idle, trot, gallop, bite, pounce, howl/roar, hit, dead
-let studioView: { pos: [number, number, number]; target: [number, number, number]; shadow: number } | null = null;
-{
-  const m = /^bst-(\w+)-(\w+)$/.exec(view);
-  const makers: Record<string, [() => BeastRig, number]> = {
-    wolf: [() => createWolf({ fur: 0x5b5148 }), 2.2],
-    hollow: [() => createWolf({ hollow: true, glowEyes: 0xa060ff }), 2.2],
-    mother: [() => createWolf({ fur: 0x8a8580, hollow: true, glowEyes: 0xff9a3a, scale: 1.9 }), 3.6],
-    deer: [() => createDeer(), 2.6],
-    boar: [() => createBoar(), 2.2],
-    troll: [() => createTroll(), 4],
-  };
-  const mk = m ? makers[m[1]] : undefined;
-  if (m && mk) {
-    type BA = Parameters<BeastRig['update']>[1];
-    const poses: BA[] = [
-      { speed: 0, action: 'idle', actionT: 0 }, { speed: 2.2, action: 'idle', actionT: 0 }, { speed: 9, action: 'idle', actionT: 0 },
-      { speed: 0, action: 'bite', actionT: 0.5 }, { speed: 0, action: m[1] === 'troll' ? 'slam' : 'pounce', actionT: m[1] === 'troll' ? 0.38 : 0.45 },
-      { speed: 0, action: m[1] === 'troll' ? 'roar' : 'howl', actionT: 0.5 }, { speed: 0, action: 'hit', actionT: 0.2 }, { speed: 0, action: 'dead', actionT: 1 },
-    ];
-    let h = 1, len = 1;
-    poses.forEach((p, i) => {
-      const rig = mk[0]();
-      add(rig.root, 40 + i * mk[1], 12, Math.PI / 2, i === 0 ? rig.root.name : undefined);
-      for (let k = 0; k < 90; k++) rig.update(1 / 60, p);
-      h = rig.height; len = rig.length;
-    });
-    const D = Math.max(h, len) * 1.25, cy = h * 0.5;
-    const cam = m[2];
-    studioView = cam === 'side' ? { pos: [40, cy + 0.1 * D, 12 + D * 1.4], target: [40, cy * 0.8, 12], shadow: 8 }
-      : cam === 'q' ? { pos: [40 + D, cy + 0.35 * D, 12 + D], target: [40, cy * 0.85, 12], shadow: 8 }
-      : cam === 'front' ? { pos: [40 + D * 1.3, cy + 0.2 * D, 12 + D * 0.35], target: [40, cy * 0.9, 12], shadow: 8 }
-      : cam === 'face' ? { pos: [40 + len * 0.95, h * 0.85, 12 + len * 0.55], target: [40 + len * 0.38, h * 0.78, 12], shadow: 6 }
-      : { pos: [40 + mk[1] * 3.5, h * 1.6, 12 + mk[1] * 5.2], target: [40 + mk[1] * 3.5, h * 0.4, 12], shadow: 20 };
-  }
-}
+// creatures: the animated row here, line-ups / in-game scale / studio views on their own stage (creatures-gallery.ts)
+const beastGallery = setupCreatureGallery({ view, params, scene, camera, renderer, hemi, sun, sunDir, add });
 
 // ------------------------------------------------------------- surface sample board
 {
@@ -447,7 +393,158 @@ const VIEWS: Record<string, { pos: [number, number, number]; target: [number, nu
   gateBack: { pos: [9, 6, -79], target: [0, 5, -62], shadow: 22 },
   mill: { pos: [39, 6, -11], target: [39, 3.5, -27], shadow: 20 },
 };
-if (studioView) VIEWS[view] = studioView;
+if (beastGallery.view) VIEWS[view] = beastGallery.view;
+// ===== A BEGIN: people views (ingame, ingame2.., h-*) on their own stage: humanoid-gallery.ts =====
+const peopleGallery = setupHumanoidGallery({ view, params, scene, camera, renderer, hemi, sun, sunDir });
+if (peopleGallery.view) VIEWS[view] = peopleGallery.view;
+// ===== A END =====
+// ===== C3 BEGIN: wilderness props, POI sets and the crypt kit (own views: wp1..wpN, wpz-<label>, poi-<type>[-<seed>], crypt...; suffix -n night, -d plain daylight; default dusk) =====
+if (/^(wp|poi|crypt)/.test(view)) {
+  const PR = await import('./props');
+  type C3Prop = ReturnType<typeof PR.createMenhir>;
+  const mood = view.endsWith('-n') ? 'night' : view.endsWith('-d') ? 'day' : 'dusk';
+  const name = view.replace(/-(n|d)$/, '');
+  camera.fov = 60; // the game camera
+  camera.updateProjectionMatrix();
+  const OX = 600; // own ground, far from the shared layout
+  const fireLights: { x: number; y: number; z: number; color: number; power: number; reach: number }[] = [];
+  {
+    const g = new THREE.PlaneGeometry(1600, 160, 320, 32).rotateX(-Math.PI / 2);
+    const cg = colored(g, 0x3c4226, 0.06, 2, 'dirt');
+    shadeFaces(cg, (c) => 0.82 + 0.3 * Math.sin(c.x * 0.21 + Math.sin(c.z * 0.17) * 2) * Math.cos(c.z * 0.19 + c.x * 0.05));
+    const m = new THREE.Mesh(cg, matStandard);
+    m.position.set(OX + 700, 0, 0);
+    m.receiveShadow = true;
+    scene.add(m);
+  }
+  const figure = (x: number, z: number, rot = 0.5) => {
+    try {
+      const rig = createHumanoid({ skin: 0xd9a77e, hair: 0x3b2618, hairStyle: 'short', tunic: 0x6b4a2e, pants: 0x3a3226, boots: 0x2a1d14, belt: 0x4a3018, cape: 0x6e1f1f, armor: 'leather', beard: true });
+      rig.setWeapon('sword');
+      rig.update(0.016, { speed: 0, action: 'idle', actionT: 0, crouch: false });
+      add(rig.root, x, z, rot);
+    } catch (e) { console.warn('[gallery] c3 figure failed', e); }
+  };
+
+  // ---- prop line-up: rows of about 16 m, one view per row
+  const items: [string, () => C3Prop][] = [
+    ['menhir0', () => PR.createMenhir(0)], ['menhir1', () => PR.createMenhir(1)], ['menhir2', () => PR.createMenhir(2)], ['menhir3', () => PR.createMenhir(3)],
+    ['lore', () => PR.createLoreStone(1)], ['menhir6', () => PR.createMenhir(6)],
+    ['grave0', () => PR.createLoneGrave(0)], ['grave1', () => PR.createLoneGrave(1)], ['grave2', () => PR.createLoneGrave(2)],
+    ['dig', () => PR.createDigMound(1)], ['hole', () => PR.createDugHole(1)],
+    ['buried', () => { const c = PR.createBuriedChest(1); c.lid.rotation.x = -1.0; return c; }],
+    ['cacheW', () => PR.createCacheChest('wood', 1)], ['cacheI', () => PR.createCacheChest('iron', 1)], ['cacheR', () => PR.createCacheChest('reliquary', 1)],
+    ['cacheRo', () => { const c = PR.createCacheChest('reliquary', 2); c.lid.rotation.x = -1.1; return c; }],
+    ['bones', () => PR.createBonePile(1)],
+    ['gallows', () => PR.createGallows(1)], ['gibbet', () => PR.createGibbet(1)],
+    ['farm', () => PR.createFarmRuin(1)], ['tower', () => PR.createTowerStub(1)], ['chapel', () => PR.createChapelRuin(1)],
+    ['shrine0', () => PR.createShrine(1, 0)], ['shrine1', () => PR.createShrine(1, 1)], ['shrine2', () => PR.createShrine(1, 2)],
+    ['barrow0', () => PR.createBarrow(1, 0)], ['barrow1', () => PR.createBarrow(1, 1)], ['barrow2', () => PR.createBarrow(1, 2)],
+    ['barrow3', () => PR.createBarrow(1, 3)], ['barrow4', () => PR.createBarrow(1, 4)],
+    ['cryptin0', () => PR.createCryptEntrance(1, 0)], ['cryptin1', () => PR.createCryptEntrance(1, 1)], ['cryptin2', () => PR.createCryptEntrance(1, 2)],
+    ['cave', () => PR.createCaveMouth(1)],
+    ['cart0', () => PR.createBrokenCart(1, 0)], ['cart1', () => PR.createBrokenCart(1, 1)], ['boat', () => PR.createBoatWreck(1)],
+    ['debris0', () => PR.createBattleDebris(1)], ['debris1', () => PR.createBattleDebris(2)], ['banner', () => PR.createTornBanner(1)],
+    ['hut', () => PR.createHermitHut(1)], ['well', () => PR.createDryWell(1)],
+  ];
+  const rows: { cx: number; w: number; h: number; d: number }[] = [];
+  const spots: Record<string, { x: number; z: number; w: number; h: number; d: number }> = {};
+  {
+    let row: { label: string; p: C3Prop }[] = [], w = 1.6;
+    const flush = () => {
+      if (!row.length) return;
+      const cx = OX + rows.length * 46;
+      let x = cx - w / 2 + 1.6, h = 2, d = 1;
+      for (const it of row) {
+        const fw = Math.max(1.2, it.p.footprint.w);
+        add(it.p.object, x + fw / 2, 0, 0, it.label);
+        const ih = new THREE.Box3().setFromObject(it.p.object).max.y;
+        spots[it.label] = { x: x + fw / 2, z: 0, w: fw, h: ih, d: it.p.footprint.d };
+        h = Math.max(h, ih);
+        d = Math.max(d, it.p.footprint.d);
+        x += fw + 1.3;
+      }
+      figure(cx - w / 2 + 0.5, Math.min(d / 2, 1.5));
+      rows.push({ cx, w, h, d });
+      row = []; w = 1.6;
+    };
+    for (const [label, f] of items) {
+      const p = f();
+      const fw = Math.max(1.2, p.footprint.w) + 1.3;
+      if (w + fw > 17) flush();
+      row.push({ label, p }); w += fw;
+    }
+    flush();
+  }
+  rows.forEach((r, i) => {
+    const d = r.d / 2 + Math.max(7.5, r.w * 0.52, r.h * 1.0);
+    VIEWS[`wp${i + 1}`] = { pos: [r.cx, 1.4 + 0.22 * d, d], target: [r.cx, Math.max(1.2, r.h * 0.42), 0], shadow: Math.max(16, r.w) };
+  });
+  {
+    const m = /^wpz-(\w+)$/.exec(name);
+    const s = m && spots[m[1]];
+    if (s) VIEWS[name] = { pos: [s.x + 1.2, 2.1, Math.max(3.2, s.w * 1.5)], target: [s.x, 0.9, 0], shadow: 8 };
+    // wpo-<label>[-q]: one prop framed whole at about the game camera's pitch; -q from a quarter to the right
+    const mo = /^wpo-(\w+?)(-q)?$/.exec(name);
+    const so = mo && spots[mo[1]];
+    if (so) {
+      const dd = so.d / 2 + Math.max(6.5, so.w * 0.62, so.h * 1.0);
+      VIEWS[name] = { pos: [so.x + (mo![2] ? dd * 0.6 : 0), 1.6 + 0.3 * dd, mo![2] ? dd * 0.8 : dd], target: [so.x, Math.max(1, so.h * 0.4), 0], shadow: Math.max(12, so.w) };
+    }
+  }
+  if (VIEWS[name]) VIEWS[view] = VIEWS[name];
+
+  // ---- crypt kit: a test dungeon assembled like the runtime does, lit like the runtime lights it
+  const cm = /^crypt(?:-(sunken|frost|barrow))?(?:-(b|c|top))?$/.exec(view);
+  if (cm) {
+    const CK = await import('./cryptkit');
+    const theme = (cm[1] ?? 'crypt') as 'crypt' | 'sunken' | 'frost' | 'barrow';
+    const pv = CK.buildCryptPreview(theme);
+    const CX = OX, CZ = 600;
+    pv.object.position.set(CX, 0, CZ);
+    scene.add(pv.object);
+    const who: [number, number, number] = cm[2] === 'b' ? [18.5, 17, 2.6] : cm[2] === 'c' ? [19.5, 31, 3.1] : [17, 11.5, 0.4];
+    figure(CX + who[0], CZ + who[1], who[2]);
+    const cam: Record<string, { pos: [number, number, number]; target: [number, number, number] }> = {
+      a: { pos: [CX + 17.5, 5.4, CZ + 17.8], target: [CX + 17, 1.3, CZ + 10.5] },
+      b: { pos: [CX + 17, 5.4, CZ + 10.6], target: [CX + 18.4, 1.0, CZ + 18.4] },
+      c: { pos: [CX + 15.2, 4.4, CZ + 28.7], target: [CX + 18.6, 0.9, CZ + 33.6] },
+      top: { pos: [CX + 18, 30, CZ + 40], target: [CX + 18, 0, CZ + 19] },
+    };
+    VIEWS[view] = { ...cam[cm[2] ?? 'a'], shadow: 30 };
+    skyCol.set(0x030305); scene.fog = new THREE.FogExp2(0x030305, 0.017);
+    hemi.color.set(0x5a6388); hemi.groundColor.set(0x191922); hemi.intensity = 0.62;
+    scene.add(new THREE.AmbientLight(0x404a60, 0.42));
+    sun.intensity = 0; scene.environmentIntensity = 0;
+    renderer.toneMappingExposure = 1.2;
+    const FLAME = { crypt: 0xff8a3a, barrow: 0xff7a30, sunken: 0x8fd66a, frost: 0x8ac8ff }[theme];
+    for (const f of pv.flames) { const l = new THREE.PointLight(FLAME, 7.7, 15, 1.6); l.position.set(CX + f.x, f.y + 0.2, CZ + f.z); scene.add(l); }
+    const ex = new THREE.PointLight(0xb9c8e6, 6.5, 13, 1.6); ex.position.set(CX + pv.exit.x, pv.exit.y, CZ + pv.exit.z); scene.add(ex);
+    const v = VIEWS[view];
+    const lan = new THREE.PointLight(0xffb070, 11.5, 22, 1.4);
+    lan.position.set(CX + who[0] + (v.pos[0] - CX - who[0]) * 0.2, 2.0, CZ + who[1] + (v.pos[2] - CZ - who[1]) * 0.2);
+    if (cm[2] !== 'top') scene.add(lan); else hemi.intensity = 3;
+  }
+
+  // ---- mood
+  if (cm) { /* lit above */ } else if (mood === 'dusk') {
+    skyCol.set(0x56606a); scene.fog = new THREE.Fog(0x56606a, 60, 260);
+    hemi.color.set(0x8c9aaa); hemi.groundColor.set(0x3a352c); hemi.intensity = 0.95;
+    sun.color.set(0xffd0a0); sun.intensity = 1.5; sunDir.set(0.62, 0.4, 0.5).normalize();
+    scene.environmentIntensity = 0.2;
+  } else if (mood === 'night') {
+    skyCol.set(0x0a0e17); scene.fog = new THREE.Fog(0x0a0e17, 40, 200);
+    hemi.color.set(0x3a4e72); hemi.groundColor.set(0x0c0d10); hemi.intensity = 0.6;
+    sun.color.set(0x86a2d8); sun.intensity = 0.55; sunDir.set(-0.4, 0.72, 0.45).normalize();
+    scene.environmentIntensity = 0.05;
+    for (const f of fireLights) {
+      const l = new THREE.PointLight(f.color, f.power, f.reach, 1.6);
+      l.position.set(f.x, f.y, f.z);
+      scene.add(l);
+    }
+  }
+}
+// ===== C3 END =====
 const v = VIEWS[view] ?? VIEWS.overview;
 camera.position.set(...v.pos);
 controls.target.set(...v.target);
@@ -487,10 +584,8 @@ function frame(): void {
     const { step, local } = stepAt(r.script, elapsed + r.offset);
     r.rig.update(dt, { speed: step.speed ?? 0, action: step.action, actionT: local, crouch: !!step.crouch, airborne: step.air });
   }
-  for (const b of beasts) {
-    const { step, local } = stepAt(BCYCLE, elapsed + b.offset);
-    b.rig.update(dt, { speed: step.speed ?? 0, action: step.action, actionT: local });
-  }
+  beastGallery.update(dt, elapsed);
+  peopleGallery.update(dt, elapsed);
   windmill.blades.rotation.z += dt * 0.6;
   gate.portcullis.position.y = 2.5 + Math.sin(elapsed * 0.5) * 2.5;
   if (chestLid) chestLid.rotation.x = -Math.max(0, Math.sin(elapsed * 0.8)) * 1.3;
