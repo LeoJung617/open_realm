@@ -13,8 +13,9 @@ export interface FireGrid {
 }
 
 export const BURN_TIME = [0, 3.5, 8];
-/** spread rate per second into a neighbor of that fuel type */
-const SPREAD_RATE = [0, 1.2, 0.7];
+/** spread rate per second into a neighbor of that fuel type. Tuned so a grass fire's front moves about 2-3 m/s:
+ *  slower than walking (4.4 m/s), so the wanderer can always step out of a fire he started. */
+const SPREAD_RATE = [0, 0.24, 0.15];
 const NEIGHBORS: [number, number, number][] = [
   [1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
   [1, 1, 0.7], [1, -1, 0.7], [-1, 1, 0.7], [-1, -1, 0.7],
