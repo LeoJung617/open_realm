@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { createHumanoid, type HumanoidRig, type HumanAction } from '../models/humanoid';
-import { groundHeight, isWalkable, PLAYABLE_HALF, regionAt } from '../logic/world';
+import { groundHeight, isWalkable, PLAYABLE_HALF, regionAt, zoneAt } from '../logic/world';
 import { resolveCircle } from '../game/collision';
 import type { Input } from '../core/input';
 import type { ThirdPersonCamera } from '../game/camera';
@@ -188,8 +188,11 @@ export class Player {
     let nx = this.pos.x + this.vel.x * dt, nz = this.pos.z + this.vel.z * dt;
     const res = resolveCircle(nx, nz, 0.42);
     nx = res.x; nz = res.z;
-    nx = THREE.MathUtils.clamp(nx, -PLAYABLE_HALF, PLAYABLE_HALF);
-    nz = THREE.MathUtils.clamp(nz, -PLAYABLE_HALF, PLAYABLE_HALF);
+    const zone = zoneAt(this.pos.x, this.pos.z); // underground: the zone's own floor plan is the limit
+    if (!zone) {
+      nx = THREE.MathUtils.clamp(nx, -PLAYABLE_HALF, PLAYABLE_HALF);
+      nz = THREE.MathUtils.clamp(nz, -PLAYABLE_HALF, PLAYABLE_HALF);
+    }
     if (isWalkable(nx, nz)) { this.pos.x = nx; this.pos.z = nz; }
     else if (isWalkable(nx, this.pos.z)) { this.pos.x = nx; }
     else if (isWalkable(this.pos.x, nz)) { this.pos.z = nz; }
@@ -207,7 +210,7 @@ export class Player {
       if (this.stepPhase > 1) {
         this.stepPhase -= 1;
         const reg = regionAt(this.pos.x, this.pos.z);
-        h.onFootstep?.(this.inWater ? 'water' : reg === 'snow' && gy > 34 ? 'snow' : reg === 'village' || reg === 'castle' ? 'stone' : 'grass');
+        h.onFootstep?.(zone ? 'stone' : this.inWater ? 'water' : reg === 'snow' && gy > 34 ? 'snow' : reg === 'village' || reg === 'castle' ? 'stone' : 'grass');
       }
     }
 

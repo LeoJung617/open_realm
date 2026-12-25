@@ -563,11 +563,13 @@ export class Game {
     this.cam.update(realDt, ppos, this.player.aiming);
     this.sky.overcast = THREE.MathUtils.clamp(this.weatherFx.rain * 1.1 + (this.state.weather === 'cloudy' ? 0.45 : 0), 0, 1);
     this.sky.extraFog = this.weatherFx.fog * 0.004 + regionFog(ppos.x, ppos.z);
+    this.regionHaze(ppos.x, ppos.z);
     this.sky.update(this.state.dayTime, ppos, t, (e) => (this.engine.renderer.toneMappingExposure = e));
-    // a faint warm 'lantern' around the wanderer keeps night readable without flattening the dark
-    this.lantern.position.set(ppos.x, ppos.y + 2.4, ppos.z);
-    this.lantern.intensity = THREE.MathUtils.smoothstep(this.sky.night, 0.3, 0.9) * 7;
-    this.engine.scene.environmentIntensity = 0.03 + (1 - this.sky.night) * 0.3;
+    // the wanderer's lantern: a warm pool of light at night and underground, the rest falls into the dark
+    this.lantern.position.set(ppos.x, ppos.y + 2.2, ppos.z);
+    const dark = Math.max(THREE.MathUtils.smoothstep(this.sky.night, 0.25, 0.85), this.sky.indoor);
+    this.lantern.intensity = dark * (8.5 + Math.sin(t * 9.1) * 0.35 + Math.sin(t * 23.7) * 0.2);
+    this.engine.scene.environmentIntensity = (0.03 + (1 - this.sky.night) * 0.26) * (1 - this.sky.indoor);
     this.updateSurfaceLights();
     this.water.update(t, this.sky.sunDir, this.sky.sun.color, this.sky.horizonColor, this.sky.night, this.weatherFx.rain, this.sky.zenithColor);
     const camPos = this.engine.camera.position;
@@ -761,6 +763,23 @@ export class Game {
     this.ui.endOverlays();
   }
 
+  private hazeC = new THREE.Color();
+  /** Each region lays its own colour over the haze: sick green over the bog, blue-grey on the heights, violet around the castle. */
+  private regionHaze(x: number, z: number) {
+    const m = regionMasks(x, z);
+    const c = this.sky.regionTint.setRGB(0, 0, 0);
+    let w = 0;
+    for (const [key, hex, k] of HAZE) {
+      const a = m[key] * k;
+      if (a <= 0) continue;
+      this.hazeC.setHex(hex);
+      c.r += this.hazeC.r * a; c.g += this.hazeC.g * a; c.b += this.hazeC.b * a;
+      w += a;
+    }
+    if (w > 0) c.multiplyScalar(1 / w);
+    this.sky.regionTintAmt = Math.min(0.85, w);
+  }
+
   /** Procedural surfaces: rim light tinted by the sky, back-light translucency from the sun or moon. */
   private updateSurfaceLights() {
     this.surfRad.copy(this.sky.sun.color).multiplyScalar(this.sky.sun.intensity);
@@ -819,6 +838,10 @@ export class Game {
     this.input.requestLock();
   }
 }
+
+const HAZE: [keyof ReturnType<typeof regionMasks>, number, number][] = [
+  ['bog', 0x6c7044, 1], ['snow', 0x8494a8, 0.55], ['castle', 0x4a3a62, 0.9], ['forest', 0x4a5644, 0.5],
+];
 
 function regionFog(x: number, z: number): number {
   const m = regionMasks(x, z);

@@ -14,15 +14,15 @@ const GradeShader = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
     uTime: { value: 0 },
-    uVignette: { value: 0.32 },
+    uVignette: { value: 0.24 },
     uDamage: { value: 0 },
-    uSaturation: { value: 1.04 },
+    uSaturation: { value: 0.9 },
     uLift: { value: new THREE.Vector3(0.0, 0.0, 0.01) },
     uTint: { value: new THREE.Vector3(1.0, 1.0, 1.0) },
     uFade: { value: 0 },
-    uContrast: { value: 1.06 },
-    uShadowTint: { value: new THREE.Vector3(0.95, 0.99, 1.07) },
-    uHighTint: { value: new THREE.Vector3(1.05, 1.0, 0.94) },
+    uContrast: { value: 1.1 },
+    uShadowTint: { value: new THREE.Vector3(0.9, 0.985, 1.09) },
+    uHighTint: { value: new THREE.Vector3(1.06, 1.0, 0.92) },
     uGrain: { value: 0.012 },
   },
   vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
@@ -104,6 +104,8 @@ export class Engine {
   private lastT = 0;
   private callbacks: ((dt: number, t: number) => void)[] = [];
   fps = 60;
+  /** true = the game stands still (nothing updates) but the picture is still drawn; used by the play-test tool between commands */
+  frozen = false;
   private fpsAcc = 0; private fpsFrames = 0;
   frameTimes: number[] = [];
 
@@ -217,7 +219,7 @@ export class Engine {
       if (this.frameTimes.length > 600) this.frameTimes.shift();
       if (this.fpsAcc > 0.5) { this.fps = this.fpsFrames / this.fpsAcc; this.fpsAcc = 0; this.fpsFrames = 0; }
       const t = now / 1000;
-      for (const cb of this.callbacks) cb(dt, t);
+      if (!this.frozen) for (const cb of this.callbacks) cb(dt, t);
       (this.grade.uniforms as any).uTime.value = t % 100;
       this.composer.render(dt);
     };

@@ -159,8 +159,41 @@ export function regionAt(x: number, z: number): Region {
   return best;
 }
 
+// ---------- Interior zones: underground places, built far outside the map ----------
+/**
+ * A walled place with a level floor (a crypt, a barrow chamber). It lies outside the terrain, so the
+ * open world can never be seen from inside it; the game moves the wanderer in and out at its door.
+ */
+export interface InteriorZone {
+  id: string;
+  /** bounds in world metres (inclusive) */
+  x0: number; z0: number; x1: number; z1: number;
+  /** floor height */
+  floor: number;
+  /** which spots inside the bounds can be stood on (default: all of them) */
+  isFloor?: (x: number, z: number) => boolean;
+}
+const ZONES: InteriorZone[] = [];
+/** Registers a zone (or replaces the one with the same id). Zones must lie outside the terrain. */
+export function registerZone(zone: InteriorZone): void {
+  if (Math.min(Math.abs(zone.x0), Math.abs(zone.x1)) <= WORLD_HALF && Math.min(Math.abs(zone.z0), Math.abs(zone.z1)) <= WORLD_HALF) {
+    throw new Error(`interior zone ${zone.id} overlaps the terrain`);
+  }
+  const i = ZONES.findIndex((o) => o.id === zone.id);
+  if (i >= 0) ZONES[i] = zone; else ZONES.push(zone);
+}
+export function clearZones(): void { ZONES.length = 0; }
+/** The interior zone a point lies in, or null in the open world. */
+export function zoneAt(x: number, z: number): InteriorZone | null {
+  if (Math.abs(x) <= WORLD_HALF && Math.abs(z) <= WORLD_HALF) return null;
+  for (const zn of ZONES) if (x >= zn.x0 && x <= zn.x1 && z >= zn.z0 && z <= zn.z1) return zn;
+  return null;
+}
+
 /** Terrain height in meters. Deterministic. */
 export function heightAt(x: number, z: number): number {
+  const zone = zoneAt(x, z);
+  if (zone) return zone.floor;
   const m = regionMasks(x, z);
   // base rolling hills
   let h = 6 + fbm(x * 0.0035, z * 0.0035, 5) * 14 + n3(x * 0.012, z * 0.012) * 2.2;
@@ -253,11 +286,14 @@ export function normalAt(x: number, z: number, e = 1.5): [number, number, number
 }
 
 export function slopeAt(x: number, z: number): number {
+  if (zoneAt(x, z)) return 0;
   const n = normalAt(x, z);
   return Math.acos(Math.min(1, n[1])) * 180 / Math.PI;
 }
 
 export function isWalkable(x: number, z: number): boolean {
+  const zone = zoneAt(x, z);
+  if (zone) return zone.isFloor ? zone.isFloor(x, z) : true;
   if (Math.abs(x) > PLAYABLE_HALF || Math.abs(z) > PLAYABLE_HALF) return false;
   const h = heightAt(x, z);
   if (h < -1.4) return false; // deep water
@@ -296,6 +332,8 @@ export function getHeightGrid(): Float32Array {
 
 /** Height of the rendered terrain surface (triangle-interpolated grid). */
 export function groundHeight(x: number, z: number): number {
+  const zone = zoneAt(x, z);
+  if (zone) return zone.floor;
   const g = getHeightGrid();
   let fx = (x + WORLD_HALF) / GRID_STEP, fz = (z + WORLD_HALF) / GRID_STEP;
   fx = Math.max(0, Math.min(GRID_N - 1.001, fx));

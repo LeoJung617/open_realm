@@ -20,10 +20,18 @@ export class SkySystem {
   /** 0..1, how dark it is (1 = full night) */
   night = 0;
   sunHeight = 0;
-  private fogBase = 0.0016;
+  private fogBase = 0.0021;
   extraFog = 0;
   overcast = 0;
+  /** colour the region lays over fog and horizon (bog: sick green, heights: blue-grey, castle: violet) and how much (0..1) */
+  regionTint = new THREE.Color(0, 0, 0);
+  regionTintAmt = 0;
+  /** 1 = underground: no sky light, black fog; only torches and the lantern light the place */
+  indoor = 0;
   private skyU: any;
+  private tmpA = new THREE.Color();
+  private tmpB = new THREE.Color();
+  private tmpV3 = new THREE.Vector3();
   private tmpC = new THREE.Color();
   private tmpC2 = new THREE.Color();
   private tmpC3 = new THREE.Color();
@@ -162,20 +170,20 @@ export class SkySystem {
     this.night = 1 - day;
     const golden = THREE.MathUtils.smoothstep(sh, -0.1, 0.05) * (1 - THREE.MathUtils.smoothstep(sh, 0.12, 0.38));
 
-    // Sky shader colours (art-directed palette)
-    const topDay = new THREE.Color('#3b6cb4').lerp(new THREE.Color('#6d7a88'), this.overcast);
-    const topGold = new THREE.Color('#4a5f9a');
-    const topNight = new THREE.Color('#050913');
-    this.skyU.uTop.value.copy(topDay).lerp(topGold, golden).lerp(topNight, this.night);
+    // Sky shader colours. The world is under a curse: skies are steel grey-blue, never postcard blue;
+    // dusk burns blood orange; night is deep blue with a cold moon.
+    const oc = this.overcast;
+    const topDay = this.tmpA.set('#3c5676').lerp(this.tmpB.set('#555d66'), oc);
+    this.skyU.uTop.value.copy(topDay).lerp(this.tmpB.set('#3f4a78'), golden).lerp(this.tmpB.set('#04070f'), this.night);
     this.skyU.uSunDir.value.copy(this.sunDir);
-    this.skyU.uSunColor.value.set('#fff0d0').lerp(new THREE.Color('#ff8a40'), golden);
+    this.skyU.uSunColor.value.set('#f6e6c8').lerp(this.tmpB.set('#ff7a3a'), golden);
     this.skyU.uNight.value = this.night;
-    this.skyU.uOvercast.value = this.overcast;
+    this.skyU.uOvercast.value = Math.min(1, 0.22 + oc * 0.78); // some cloud always hangs over the realm
     this.skyU.uTime.value = t;
     this.skyU.uGolden.value = golden;
 
     // Light: sun by day, moon by night
-    const moonDir = this.sunDir.clone().negate();
+    const moonDir = this.tmpV3.copy(this.sunDir).negate();
     if (moonDir.y < 0.25) moonDir.y = 0.25;
     moonDir.normalize();
     const lightDir = day > 0.02 ? this.sunDir : moonDir;
@@ -190,45 +198,52 @@ export class SkySystem {
     this.snapped.copy(right).multiplyScalar(cr).addScaledVector(up, cu).addScaledVector(lightDir, cf);
     this.sun.position.copy(this.snapped).addScaledVector(lightDir, 180);
     this.sun.target.position.copy(this.snapped);
-    const sunCol = this.tmpC.set('#fff1dd').lerp(new THREE.Color('#ff9a52'), golden);
-    const moonCol = new THREE.Color('#8ea6ff');
-    this.sun.color.copy(sunCol).lerp(moonCol, this.night);
-    const dim = 1 - this.overcast * 0.55;
-    this.sun.intensity = (day * (0.6 + 2.6 * THREE.MathUtils.smoothstep(sh, 0.0, 0.5)) * dim) + this.night * 0.75;
+    const sunCol = this.tmpC.set('#f4e4c9').lerp(this.tmpB.set('#ff8a48'), golden);
+    this.sun.color.copy(sunCol).lerp(this.tmpB.set('#8aa2ff'), this.night);
+    const dim = 1 - oc * 0.55;
+    const out = 1 - this.indoor;
+    this.sun.intensity = ((day * (0.55 + 2.1 * THREE.MathUtils.smoothstep(sh, 0.0, 0.5)) * dim) + this.night * 0.95) * out;
 
-    // Hemisphere
-    this.hemi.color.set('#bcd4ff').lerp(new THREE.Color('#ffb98a'), golden * 0.5).lerp(new THREE.Color('#41558f'), this.night);
-    this.hemi.groundColor.set('#5a4a32').lerp(new THREE.Color('#22222e'), this.night);
-    this.hemi.intensity = 0.6 + day * 0.45 + this.night * 0.15;
-    this.ambient.intensity = 0.14 + this.night * 0.3;
+    // Sky fill light: cold from above, earth-dark from below. Underground only a faint cold fill is
+    // left, the floor under which nothing ever goes fully black.
+    this.hemi.color.set('#a7b6ca').lerp(this.tmpB.set('#ffab7c'), golden * 0.5).lerp(this.tmpB.set('#3d5290'), this.night).lerp(this.tmpB.set('#5a6388'), this.indoor);
+    this.hemi.groundColor.set('#3d362b').lerp(this.tmpB.set('#1c1c28'), this.night).lerp(this.tmpB.set('#191922'), this.indoor);
+    this.hemi.intensity = (0.5 + day * 0.32 + this.night * 0.2) * out + this.indoor * 0.34;
+    this.ambient.intensity = (0.12 + this.night * 0.32) * out + this.indoor * 0.3;
 
-    // Horizon / fog color
-    const dayH = new THREE.Color('#b7cbd8').lerp(new THREE.Color('#8e979e'), this.overcast);
-    const goldH = new THREE.Color('#e7a072');
-    const nightH = new THREE.Color('#0e1424');
-    this.horizon.copy(dayH).lerp(goldH, golden * (1 - this.overcast * 0.6)).lerp(nightH, this.night);
-    this.fog.color.copy(this.horizon);
+    // Horizon / fog colour, then the region's own haze on top
+    const dayH = this.tmpA.set('#8fa0aa').lerp(this.tmpB.set('#6d7477'), oc);
+    this.horizon.copy(dayH).lerp(this.tmpB.set('#d98a5c'), golden * (1 - oc * 0.6)).lerp(this.tmpB.set('#0b1120'), this.night);
+    if (this.regionTintAmt > 0) {
+      // the tint keeps its hue but follows the time of day in brightness
+      const lum = 0.35 + 0.65 * day;
+      this.horizon.lerp(this.tmpB.copy(this.regionTint).multiplyScalar(lum), this.regionTintAmt);
+    }
+    this.fog.color.copy(this.horizon).lerp(this.tmpB.set('#030305'), this.indoor);
     this.skyU.uHorizon.value.copy(this.horizon);
-    this.fog.density = this.fogBase * (1 + this.night * 0.35) + this.extraFog;
+    this.fog.density = (this.fogBase * (1 + this.night * 0.3) + this.extraFog) * out + this.indoor * 0.03;
     // atmosphere in-scatter: warm glow toward a low sun, faint cool glow toward the moon
     ATMOS.sunDir.x = lightDir.x; ATMOS.sunDir.y = lightDir.y; ATMOS.sunDir.z = lightDir.z;
-    const scat = this.tmpC2.copy(sunCol).multiplyScalar((0.32 + golden * 0.5) * day * (1 - this.overcast * 0.75));
-    scat.lerp(this.tmpC3.set('#3a4a78'), this.night * 0.6);
-    scat.multiplyScalar(1 - this.night * 0.6);
+    const scat = this.tmpC2.copy(sunCol).multiplyScalar((0.26 + golden * 0.55) * day * (1 - oc * 0.75));
+    scat.lerp(this.tmpC3.set('#34447a'), this.night * 0.6);
+    scat.multiplyScalar((1 - this.night * 0.6) * out);
     ATMOS.sunColor.r = scat.r; ATMOS.sunColor.g = scat.g; ATMOS.sunColor.b = scat.b;
     this.skyU.uScatter.value.copy(scat);
     this.skyU.uFogAmt.value = THREE.MathUtils.clamp(this.extraFog / 0.0045, 0, 1) * 0.92;
 
     // stars and moon
-    (this.stars.material as THREE.ShaderMaterial).uniforms.uOpacity.value = this.night * (1 - this.overcast);
+    const open = this.indoor < 0.5;
+    (this.stars.material as THREE.ShaderMaterial).uniforms.uOpacity.value = this.night * (1 - oc);
     (this.stars.material as THREE.ShaderMaterial).uniforms.uTime.value = t;
     this.stars.position.copy(center);
     this.moon.position.copy(center).addScaledVector(moonDir, 1300);
-    (this.moon.material as THREE.MeshBasicMaterial).opacity = THREE.MathUtils.clamp(this.night * 1.2, 0, 1) * (1 - this.overcast * 0.8);
+    (this.moon.material as THREE.MeshBasicMaterial).opacity = THREE.MathUtils.clamp(this.night * 1.2, 0, 1) * (1 - oc * 0.8);
     this.sky.position.copy(center);
+    this.sky.visible = open; this.stars.visible = open; this.moon.visible = open;
 
-    // exposure tweak for night readability
-    exposureCb?.(0.9 + day * 0.12 + this.night * 0.4);
+    // exposure: a touch under neutral by day (grim, not sunny), lifted at night and underground so
+    // the dark stays readable
+    exposureCb?.((0.84 + day * 0.1 + this.night * 0.5) * out + this.indoor * 1.2);
   }
 
   get horizonColor() { return this.horizon; }
