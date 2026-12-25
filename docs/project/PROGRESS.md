@@ -108,7 +108,7 @@ title: Open Realm PROGRESS
 ### R-16
 - [ ] T-41 나무·덤불·풀 재설계와 지역별 배치·오염 지대 (에이전트 C1, `nature.ts`·`vegetation.ts`·`grass.ts`)
 - [ ] T-42 건물 재단장과 애쉬포드 재구성(목책·묘지·예배당·망루) (에이전트 C2, `structures.ts`·`settlements.ts`)
-- [ ] T-43 야외 소품·POI 세트·지하 부품 (에이전트 C3, 새 파일 `props.ts`·`cryptkit.ts`)
+- [ ] T-43 야외 소품·POI 세트·지하 부품 (에이전트 C3, 새 파일 `props.ts`·`cryptkit.ts`) — 12-25 18:50: 지하 부품과 소품 1차분을 중간 저장으로 커밋(C3 계속 작업 중, POI 세트 `createPoi` 남음)
 - [ ] T-44 POI 배치·발견·지도 표시 (리드) — 12-25: `src/game/explore.ts`가 32곳을 세우고(충돌·불·지하 입구 포함) 30 m 안에 들어가면 발견 처리, 걸으면 지도 안개가 걷힘. 임시 모형으로 동작 확인(`shots/ex-0.png`). 남음: 실제 POI 세트 교체, 식생 비우기, 지도 표시(UI)
 
 ### R-17
@@ -121,7 +121,7 @@ title: Open Realm PROGRESS
 
 ### R-19
 - [ ] T-49 던전 배치도·파서·연결성 테스트 (에이전트 E)
-- [ ] T-50 지하 구역(입장·퇴장·배치도에서 짓기·횃불·보상) (리드) — 실내 구역 규칙(`logic/world.ts` registerZone, `tests/zones.test.ts` 5개) 완료. 12-25: 실행부 `src/game/dungeon.ts`(배치도에서 짓기·페이드 입퇴장·무리·횃불·상자·끝방 보상)가 임시 부품으로 동작(`shots/dg-0.png`, `shots/dg-1.png`, 56fps, 오류 없음). 남음: 실제 지하 부품 교체, 지상 입구 연결, 실제 배치도로 확인
+- [ ] T-50 지하 구역(입장·퇴장·배치도에서 짓기·횃불·보상) (리드) — 실내 구역 규칙(`logic/world.ts` registerZone, `tests/zones.test.ts` 5개) 완료. 12-25: 실행부 `src/game/dungeon.ts`(배치도에서 짓기·페이드 입퇴장·무리·횃불·상자·끝방 보상)가 임시 부품으로 동작(`shots/dg-0.png`, `shots/dg-1.png`, 56fps, 오류 없음). 남음: 실제 지하 부품 교체, 지상 입구 연결, 실제 배치도로 확인 12-25 18:50: C3의 지하 부품(`src/models/cryptkit.ts`)을 실행부에 연결(`new Dungeons(this, createCryptKit)`). 네 테마(묘지·가라앉은 사당·서리 무덤·봉분) 시험 배치도로 입장해 화면 확인, 오류 없음, 60fps(`shots/ck-0.png`~`ck-2.png`, `shots/ck-sunken-0.png`, `ck-frost-0.png`, `ck-barrow-0.png`). 남음: E의 실제 배치도(`data/dungeons.ts`가 아직 비어 있음)로 입구부터 보상까지 확인
 
 ### R-20
 - [ ] T-51 정예 수식어 규칙과 데이터, 테스트 (에이전트 E)

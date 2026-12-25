@@ -14,6 +14,7 @@ import { bodyFxWarmup } from '../fx/bodyfx';
 import { Portraits } from './portrait';
 import { Dungeons } from './dungeon';
 import { Exploring } from './explore';
+import { createCryptKit } from '../models/cryptkit';
 import { relicStats } from '../logic/secrets';
 import { gainSurveyXp, SURVEY_NAME, SURVEY_XP } from '../logic/survey';
 import { RELIC_MAP, type RelicMods } from '../data/relics';
@@ -145,7 +146,7 @@ export class Game {
     this.interact = new Interactions(this);
     this.fire = new FireSystem(this);
     this.pickups = new Pickups(this);
-    this.dungeons = new Dungeons(this);
+    this.dungeons = new Dungeons(this, createCryptKit);
     await progress(0.85, '옛 자리를 세우는 중');
     this.explore = new Exploring(this);
     scene.add(this.explore.group);
