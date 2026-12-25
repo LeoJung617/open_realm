@@ -109,6 +109,8 @@ export class Combat {
     let resist = 0;
     if (o.element === 'fire') resist = e.def.resist?.fire ?? 0;
     if (o.element === 'frost') resist = e.def.resist?.frost ?? 0;
+    // things with no flesh give way to steel and arrows less than to spells
+    if (!o.element) resist = e.def.resist?.physical ?? 0;
     const daggerBonus = g.stats.weapon === 'dagger' ? 1.5 : 1;
     const uniqueSneak = g.stats.uniques.includes('sneakDouble') ? 2 : 1;
     const r = computeDamage({

@@ -100,6 +100,15 @@ export const ITEM_BASES: Record<string, ItemBase> = Object.fromEntries([
   b({ id: 'troll_hide', name: '트롤 가죽', kind: 'material', value: 40, desc: '칼이 잘 들지 않는 두꺼운 가죽.' }),
   b({ id: 'bone_dust', name: '뼛가루', kind: 'material', value: 5, desc: '밤에 일어난 병사들이 남긴 하얀 가루.' }),
   b({ id: 'hollow_ember', name: '공허의 잔불', kind: 'material', value: 30, desc: '차갑게 타오르는 검보랏빛 불씨. 손에 쥐면 속삭임이 들린다.' }),
+  // 땅 밑의 것들이 남기는 것 (id 의 낱말이 그림을 고른다: fang, bone, hide, candle, mask, ring)
+  b({ id: 'bat_hide', name: '박쥐 날개막', kind: 'material', value: 3, desc: '손바닥만 한 얇은 가죽. 불빛에 비추면 핏줄이 보인다.' }),
+  b({ id: 'spider_fang', name: '무덤 거미 송곳니', kind: 'material', value: 9, desc: '속이 빈 검은 송곳니. 끝에 끈적한 것이 말라붙어 있다.' }),
+  b({ id: 'gnawed_bone', name: '갉은 뼈', kind: 'material', value: 6, desc: '걸귀가 쥐고 있던 뼈. 잇자국이 사람 것이다.' }),
+  b({ id: 'hound_fang', name: '사냥개의 송곳니', kind: 'material', value: 11, desc: '누렇게 마른 송곳니. 살았을 적 주인이 쇠줄로 갈아 준 자국이 있다.' }),
+  b({ id: 'grave_candle', name: '무덤 초 토막', kind: 'material', value: 16, desc: '망령이 스러진 자리에 남은 초. 불을 붙여도 따뜻하지 않다.' }),
+  b({ id: 'void_mask', name: '공허 사제의 가면', kind: 'material', value: 34, desc: '눈구멍이 없는 나무 가면. 안쪽에 "보지 않으면 보이지 않는다"라고 새겨져 있다.' }),
+  b({ id: 'lurker_hide', name: '잠복자의 가죽', kind: 'material', value: 28, desc: '이끼와 진흙이 한 몸이 된 미끄러운 가죽. 물을 먹지 않는다.' }),
+  b({ id: 'warden_ring', name: '능지기의 인장 반지', kind: 'material', value: 90, desc: '왕릉 문의 밀랍을 찍던 반지. 왕관 둘이 새겨져 있다. 낄 손가락이 남은 사람은 없다.' }),
   // ── 퀘스트 ──
   b({ id: 'malrec_letter', name: '말렉의 편지', kind: 'quest', value: 0, desc: '누렇게 바랜 편지. "사랑하는 동생 에드윈에게"로 시작한다. 봉랍에 기사단의 문장이 찍혀 있다.' }),
   b({ id: 'crown_shard_1', name: '왕관 조각 (송곳니)', kind: 'quest', value: 0, desc: '잿빛 왕관의 첫 번째 조각. 짐승의 체온이 아직 남아 있다.' }),
@@ -193,6 +202,34 @@ export const LOOT_TABLES: Record<string, LootTable> = {
   malrec: { gold: [100, 180], drops: [
     { chance: 1, baseId: 'u_malrec_shield' }, { chance: 1, baseId: 'potion_hp_big', count: [1, 2] }, { chance: 1, equip: { rarityBoost: 0.6, minRarity: 'rare' } }] },
   hollowKing: { gold: [300, 400], drops: [{ chance: 1, equip: { minRarity: 'legendary' } }] },
+  // 땅 밑과 밤의 것들
+  caveBat: { drops: [{ chance: 0.4, baseId: 'bat_hide' }] },
+  graveSpider: { drops: [{ chance: 0.5, baseId: 'spider_fang' }, { chance: 0.05, baseId: 'potion_hp' }] },
+  ghoul: { gold: [1, 6], drops: [
+    { chance: 0.4, baseId: 'gnawed_bone' }, { chance: 0.06, baseId: 'potion_hp' }, { chance: 0.08, equip: {} }] },
+  skeletonArcher: { gold: [5, 14], drops: [
+    { chance: 0.45, baseId: 'bone_dust' }, { chance: 0.15, equip: { kind: 'bow', rarityBoost: 0.1 } }, { chance: 0.15, equip: { rarityBoost: 0.1 } }] },
+  boneHound: { drops: [{ chance: 0.5, baseId: 'hound_fang' }, { chance: 0.3, baseId: 'bone_dust' }] },
+  wraith: { gold: [6, 18], drops: [
+    { chance: 0.5, baseId: 'grave_candle' }, { chance: 0.25, baseId: 'potion_mp' }, { chance: 0.2, equip: { rarityBoost: 0.2, slot: 'trinket' } }] },
+  cultist: { gold: [12, 28], drops: [
+    { chance: 0.3, baseId: 'void_mask' }, { chance: 0.3, baseId: 'potion_mp' }, { chance: 0.2, baseId: 'hollow_ember' },
+    { chance: 0.15, equip: { kind: 'staff', rarityBoost: 0.2 } }, { chance: 0.03, baseId: 'map_keeper' }] },
+  bogLurker: { gold: [10, 26], drops: [
+    { chance: 0.7, baseId: 'lurker_hide' }, { chance: 0.3, baseId: 'glowcap', count: [1, 2] }, { chance: 0.35, equip: { rarityBoost: 0.2 } }] },
+  skeletonChampion: { gold: [14, 34], drops: [
+    { chance: 0.6, baseId: 'bone_dust', count: [1, 2] }, { chance: 0.2, baseId: 'potion_hp' }, { chance: 0.5, equip: { rarityBoost: 0.25 } },
+    { chance: 0.05, baseId: 'map_squire' }] },
+  cryptGuardian: { gold: [40, 70], drops: [
+    { chance: 1, baseId: 'potion_hp', count: [1, 2] }, { chance: 1, equip: { rarityBoost: 0.45, minRarity: 'magic' } }, { chance: 0.4, equip: { rarityBoost: 0.3 } }] },
+  lampKeeper: { gold: [60, 100], drops: [
+    { chance: 1, baseId: 'grave_candle', count: [2, 3] }, { chance: 1, baseId: 'potion_mp', count: [1, 2] },
+    { chance: 1, equip: { rarityBoost: 0.55, minRarity: 'magic' } }, { chance: 0.35, baseId: 'tome_ward' }] },
+  tombWarden: { gold: [90, 150], drops: [
+    { chance: 1, baseId: 'warden_ring' }, { chance: 1, baseId: 'potion_hp_big', count: [1, 2] }, { chance: 1, equip: { rarityBoost: 0.6, minRarity: 'rare' } }] },
+  chest_royal: { gold: [90, 160], drops: [
+    { chance: 1, equip: { rarityBoost: 0.6, minRarity: 'rare' } }, { chance: 1, equip: { rarityBoost: 0.4, minRarity: 'magic' } },
+    { chance: 0.6, baseId: 'potion_hp_big', count: [1, 2] }, { chance: 0.25, baseId: 'tome_chainLightning' }] },
   chest_common: { gold: [10, 30], drops: [
     { chance: 0.4, baseId: 'potion_hp' }, { chance: 0.25, baseId: 'potion_mp' }, { chance: 0.2, baseId: 'potion_sp' }, { chance: 0.5, equip: { rarityBoost: 0.15 } }] },
   chest_rare: { gold: [40, 90], drops: [

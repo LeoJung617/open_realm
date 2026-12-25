@@ -984,7 +984,7 @@ export class Game {
     const ch = this.channel;
     const hud = {
       camYaw: this.cam.yaw, px: p.x, pz: p.z, region: inside ? regionName : `${regionName} · ${WEATHER_NAMES[this.state.weather]}`, clock: `${this.state.day}일째 ${clockString(this.state.dayTime)}`,
-      questText: qt, questTarget: questApi.target(this), enemies, crouching: this.player.crouching, awareness: this.maxAwareness,
+      questText: qt, questTarget: inside ? null : questApi.target(this), enemies, crouching: this.player.crouching, awareness: this.maxAwareness,
       bow: this.player.weaponMode === 'bow' && (this.player.aiming || this.player.action === 'bow'), prompt: this.mode === 'play' && !ch ? this.interact.promptHtml : null,
       boss, cooldowns: this.cooldowns, fps: this.engine.fps, weaponMode: this.player.weaponMode,
       // the pixel UI reads these; the old one ignores them
