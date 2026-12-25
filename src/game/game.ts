@@ -25,7 +25,7 @@ import { LOC, LOCATIONS, regionAt, groundHeight, CAMPS, regionMasks } from '../l
 import { createRng, type Rng } from '../logic/rng';
 import { gainSkillXp, spendAttr, SKILL_NAMES, type SkillId } from '../logic/progression';
 import { takePerk, perkMods, getPerk, type PerkMods } from '../logic/perks';
-import { aggregateStats, makeItem, type Item, type Stats, RARITY_NAMES, itemValue } from '../logic/items';
+import { aggregateStats, makeItem, generateItem, rollLoot, type Item, type Stats, RARITY_NAMES, itemValue } from '../logic/items';
 import { addItem, equip, unequip, removeItem, equippedItems, findItem, countOf, isEquipped } from '../logic/inventory';
 import { weatherEffects, nextWeather, timeInfo, clockString, WEATHER_INTERVAL, WEATHER_NAMES } from '../logic/weather';
 import { staminaCost, STAMINA_REGEN, MANA_REGEN } from '../logic/combat';
@@ -112,7 +112,7 @@ export class Game {
     this.ui = new UI();
     (window as any).__game = this;
     (window as any).__engine = this.engine;
-    (window as any).__debug = { queryNear };
+    (window as any).__debug = { queryNear, makeItem, generateItem, rollLoot };
   }
 
   // ===================================================================== setup
@@ -604,7 +604,15 @@ export class Game {
   save(quiet = false) {
     const s = this.state;
     s.player = { x: this.player.pos.x, z: this.player.pos.z, facing: this.player.facing };
-    saveGame(s);
+    // what still lies on the ground goes into the save as gathered: quitting right after opening a chest costs nothing
+    const lying = this.pickups.lying();
+    if (lying.length) {
+      const inv = s.inventory;
+      s.inventory = { ...inv, items: inv.items.map((i) => ({ ...i })) };
+      for (const it of lying) addItem(s.inventory, { ...it });
+      saveGame(s);
+      s.inventory = inv;
+    } else saveGame(s);
     if (!quiet) this.ui.notify('저장했다', '', 2);
   }
 
@@ -934,6 +942,13 @@ export class Game {
       v.set(n.pos.x, n.pos.y + n.rig.height + 0.45, n.pos.z).project(cam);
       if (v.z > 1) continue;
       this.ui.npcTag((v.x * 0.5 + 0.5) * W, (-v.y * 0.5 + 0.5) * H, n.def.name, n.def.role, questApi.npcHasNews(this, n.def.id));
+    }
+    // names over the loot lying near
+    const label = (this.ui as unknown as { lootLabel?: (x: number, y: number, name: string, rarity: string) => void }).lootLabel;
+    if (label) for (const l of this.pickups.labels()) {
+      v.set(l.x, l.y, l.z).project(cam);
+      if (v.z > 1) continue;
+      label.call(this.ui, (v.x * 0.5 + 0.5) * W, (-v.y * 0.5 + 0.5) * H, l.name, l.rarity);
     }
     // what the survey pulse has shown stays marked for a few seconds
     const mark = (this.ui as unknown as { senseMarker?: (x: number, y: number, kind: string) => void }).senseMarker;

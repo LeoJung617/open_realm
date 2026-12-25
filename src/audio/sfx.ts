@@ -617,6 +617,12 @@ export const SFX: Record<SfxName, SfxDef> = {
     choir(v, 0, [41 + s, 47 + s], 0.8, 0.1, 'o', 0.2, 0.8);
     drumLow(v, 0, 0.5, v.out, 0.7);
   } },
+  /** loot leaping out of a body or a chest: a soft thump of cloth and a few things knocking together */
+  lootPop: { gain: 0.7, reverb: 0.15, fn: (v, p) => {
+    thump(v, 0, 130 * p, 0.35, 0.08);
+    nz(v, 0, 0.14, 'pink', 'bandpass', 900 * p, 0.9, 0.3, 0.004);
+    for (let i = 0; i < 3; i++) partials(v, 0.03 + i * rand(0.04, 0.07), rand(1500, 2600) * p, COIN, rand(0.07, 0.12));
+  } },
   lootRare: { gain: 0.6, reverb: 0.45, tonal: true, fn: (v, p) => {
     const s = st(p);
     [76, 81, 88].forEach((m, i) => chime(v, i * 0.07, mtof(m + s), 0.08, 0.9));

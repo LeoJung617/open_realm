@@ -9,7 +9,7 @@ import type { Enemy } from '../entities/enemy';
 import { registerZone } from '../logic/world';
 import { addBox, addCircle } from './collision';
 import { DUNGEONS, type DungeonDef } from '../data/dungeons';
-import { rollLoot } from '../logic/items';
+import { rollLoot, makeItem, type Item } from '../logic/items';
 import { LOOT_TABLES } from '../data/items';
 import { SURVEY_XP } from '../logic/survey';
 import { matStandard, colored, mergeColored } from '../models/materials';
@@ -315,7 +315,8 @@ export class Dungeons {
     audio.play('chestOpen');
     const level = Math.max(s.def.level, g.state.progress.charLevel);
     let gold = 0;
-    const take = (table: string) => { for (const it of rollLoot(g.rng, table, level)) { if (it.baseId === 'gold') gold += it.stack ?? 1; else g.giveItem(it); } };
+    const out: Item[] = [];
+    const take = (table: string) => { for (const it of rollLoot(g.rng, table, level)) { if (it.baseId === 'gold') gold += it.stack ?? 1; else out.push(it); } };
     if (c.reward) {
       const rw = s.def.reward ?? {};
       if (rw.table && LOOT_TABLES[rw.table]) take(rw.table); else take('chest_rare');
@@ -327,8 +328,10 @@ export class Dungeons {
         g.ui.banner('끝까지 내려갔다', s.def.name);
       }
     } else take(LOOT_TABLES.chest_common ? 'chest_common' : Object.keys(LOOT_TABLES)[0]);
-    if (gold) g.giveGold(gold);
-    g.save();
+    // the hoard leaps out toward the one who opened it
+    if (gold) out.push(makeItem('gold', { count: gold }));
+    if (out.length) g.pickups.drop(c.x, c.z, out, c.reward ? 'boss' : 'chest', g.player.pos);
+    g.save(true);
   }
 }
 

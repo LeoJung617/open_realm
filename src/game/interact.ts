@@ -487,10 +487,8 @@ export class Interactions {
     if (g.player.crouching && g.mods.silentLoot) g.gainXp('stealth', XP_REWARDS.silentLoot);
     audio.play('chestOpen');
     g.ui.notify(MISC_TEXT.chestOpened, '', 2);
-    let gold = 0;
-    for (const it of loot) { if (it.baseId === 'gold') gold += it.stack ?? 1; else g.giveItem(it); }
-    if (gold) g.giveGold(gold);
-    if (!loot.length) g.ui.notify(MISC_TEXT.chestEmpty, '', 2);
+    if (loot.length) g.pickups.drop(c.x, c.z, loot, 'chest', g.player.pos);
+    else g.ui.notify(MISC_TEXT.chestEmpty, '', 2);
   }
 
   private readNote(idx: number) {
