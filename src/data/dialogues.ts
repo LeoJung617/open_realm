@@ -5,6 +5,8 @@
  *  shard1 / shard2 / shard3 (set by giveShard) · shard1_stealth (game: den stolen undetected)
  *  shard2_peace · morga_persuaded · morga_bribed · morga_intimidated · shard3_peace · malrec_ally
  *  entered_castle (game: passed the gate) · king_weakened · king_defeated (game)
+ *  got_spade (하겐 handed over 요른's spade) · jorun_buried (game: the grave on 역병 언덕 dug, data/secrets.ts)
+ *  found_pip_bow (game: the bow dug up at the hunter's camp, data/secrets.ts) · pip_bow_told
  */
 import type { Choice, Dialogue, DialogueNode, Effect } from '../logic/dialogue';
 
@@ -171,12 +173,14 @@ const tomlin: Dialogue = {
       { text: '서리봉', next: 'r_frost' },
       { text: '도적들', next: 'r_bandits' },
       { text: '왕성', next: 'r_castle' },
+      { text: '묻힌 것들', next: 'r_buried' },
       { text: '됐소.', next: 'greet' },
     ]),
     n('r_wood', TOMLIN, '늑대숲 어미늑대 말이오? 사냥꾼들 말로는 해가 지면 굴을 나와 숲 가장자리를 돈다더군. 새끼들을 먹이려고. 굴이 비는 그 시간에 숨어 들어가면…… 아니, 미친 짓이지. 잊으시오.', [rumorBack]),
     n('r_bog', TOMLIN, '늪 마녀 모르가는 원래 약을 지어 주던 노파였소. 내 할머니도 그 집에서 해산약을 받았지. 지금은 늪에 들어간 사람이 돌아오지 않소. 그래도 금화 냄새엔 여전히 코를 킁킁댄다던데. 300닢쯤이면 마녀도 웃는다는 농담이 있소.', [rumorBack]),
     n('r_frost', TOMLIN, '서리봉 폐허엔 갑옷 입은 망령이 있다더군. 밤새 같은 자리를 돌며 누군가의 이름을 부른다고. ……에드윈. 그래, 에드윈이라고 했소. (잠시 말이 없다) 우리 할아버지 이름이오.', [rumorBack], [{ setFlag: 'knows_malrec' }]),
     n('r_bandits', TOMLIN, '남쪽 길목, 옛 망루 아래 골짜기에 도적 놈들이 진을 쳤소. 피난민 짐마차를 턴다더군. 하겐 대장이 이를 갈고 있지만 부하들이 반은 누워 있어서 손을 못 쓰고 있다오.', [rumorBack]),
+    n('r_buried', TOMLIN, '역병의 해에는 다들 묻었소. 사람도, 살림도. 거울 호수 동쪽 방앗간지기는 평생 번 것을 제 집터 어디에 묻고 죽었다 하고, 늪 북쪽 마른 둔덕엔 세금 궤가 수레째 가라앉았다더군. 파 볼 생각이면 하겐 대장 초소에 가 보시오. 죽은 묘지기의 삽이 거기 있소. 땅은 가만히 서서 살피는 사람한테만 속을 보인다고, 그 노인이 늘 그랬지.', [rumorBack]),
     n('r_castle', TOMLIN, '왕성 이야기는 하지 맙시다. 밤마다 그쪽에서 종이 울리오. 종지기는 열두 해 전에 죽었는데. (잔을 내려놓는다) 한 가지는 확실하오. 그 성문은 조각 셋 없이는 열리지 않는다는 거.', [rumorBack]),
     n('malrec', TOMLIN, '(잔을 닦던 손이 멈춘다) ……말렉. 그 이름을 여기서 들을 줄은 몰랐소. 말렉 경은 내 종조부요. 할아버지 에드윈의 형님이지. 왕의 기사였고, 왕관이 깨지던 밤 왕을 지키다 사라졌소. 서리봉에 있다는 그 망령이…… 정말 그분이라면.', [
       { text: '그분을 되찾을 방법이 있을지도 모르오.', next: 'letter_give' },
@@ -194,6 +198,13 @@ const tomlin: Dialogue = {
 
 // ───────────────────────── 경비대장 하겐 ─────────────────────────
 const HAGEN = '경비대장 하겐';
+// 묘지기의 삽: offered whatever else 하겐 has to say (quest 'gravedigger', item 'shovel')
+const hagenSpade: Choice[] = [
+  { text: '(초소 벽에 기대 놓은 삽을 본다) 저 삽은 누구 것이오?', cond: [{ questNotStarted: 'gravedigger' }], next: 'spade' },
+  { text: '요른의 묫자리가 어디라 했소?', cond: [{ questActive: 'gravedigger' }, { notFlag: 'jorun_buried' }], next: 'spade_where' },
+  { text: '요른의 자리를 파 두었소.', cond: [{ questActive: 'gravedigger' }, { hasFlag: 'jorun_buried' }], next: 'spade_done', effects: [{ completeQuest: 'gravedigger' }, { giveGold: 40 }] },
+  { text: '삽을 잃어버렸소.', cond: [{ hasFlag: 'got_spade' }, { notItem: 'shovel' }], next: 'spade_again', effects: [{ giveItem: 'shovel' }] },
+];
 const hagen: Dialogue = {
   id: 'hagen',
   start: [
@@ -204,6 +215,7 @@ const hagen: Dialogue = {
   nodes: nodes(
     n('greet', HAGEN, '멈추시오. ……아, 늑대를 막아 준 그 방랑자로군. 고맙소. 내 부하 절반이 공허에 물려 누워 있소. 이 꼴로는 마을 하나 지키기도 벅차오.', [
       { text: '도울 일이 있소?', cond: [{ questNotStarted: 'bandits' }], next: 'offer' },
+      ...hagenSpade,
       { text: '수고하시오.' },
     ]),
     n('offer', HAGEN, '옛 망루 아래 골짜기에 도적 떼가 야영지를 차렸소. 피난민 짐마차를 털고, 어제는 우물지기 아들을 끌고 갔지. 놈들을 쓸어 주시오. 마을 금고에서 150금과 경비대 갑옷 한 벌을 내겠소.', [
@@ -226,10 +238,19 @@ const hagen: Dialogue = {
     n('check', HAGEN, '도적들은 어찌 됐소?', [
       { text: '야영지는 정리했소.', cond: [{ hasFlag: 'bandits_cleared' }, { hasFlag: 'hagen_bonus' }], next: 'reward', effects: [{ completeQuest: 'bandits' }, { giveGold: 250 }, { giveItem: 'leather_armor', rarity: 'rare', level: 5 }] },
       { text: '야영지는 정리했소.', cond: [{ hasFlag: 'bandits_cleared' }, { notFlag: 'hagen_bonus' }], next: 'reward', effects: [{ completeQuest: 'bandits' }, { giveGold: 150 }, { giveItem: 'leather_armor', rarity: 'magic', level: 4 }] },
+      ...hagenSpade,
       { text: '아직이오.' },
     ]),
     n('reward', HAGEN, '(굳은 얼굴이 처음으로 풀린다) 정말이오? 우물지기가 아들을 안고 울더군. 약속한 보수요. 경비대는 당신을 잊지 않을 거요.', [BYE]),
-    n('done', HAGEN, '마을 길이 다시 안전해졌소. 피난민들이 다시 애쉬포드로 들어오고 있소. 경비대 문은 언제든 당신에게 열려 있소.', [BYE]),
+    n('done', HAGEN, '마을 길이 다시 안전해졌소. 피난민들이 다시 애쉬포드로 들어오고 있소. 경비대 문은 언제든 당신에게 열려 있소.', [...hagenSpade, BYE]),
+    n('spade', HAGEN, '묘지기 요른의 것이오. 역병의 해에 삼백열둘을 혼자 묻은 노인이지. 그제 밤 공허 늑대에 물린 채 여기까지 기어와서 죽었소. 제 누울 자리는 진작에 역병 언덕에 봐 뒀다는데, 파 줄 사람이 없소. 부하 절반은 누워 있고 나는 초소를 비울 수 없으니. ……삼백열둘을 묻은 사람이 제 무덤은 남의 손을 빌려야 하오.', [
+      { text: '내가 파겠소.', next: 'spade_accept', effects: [{ giveItem: 'shovel' }, { setFlag: 'got_spade' }, { startQuest: 'gravedigger' }] },
+      { text: '다음에.' },
+    ]),
+    n('spade_accept', HAGEN, '고맙소. 삽은 가지시오. 요른도 그러라 했을 거요. 역병 언덕은 마을 북서쪽, 봉분마다 방울이 꽂힌 데요. 말뚝만 박아 둔 빈자리가 요른의 것이오. ……그 노인 말이, 땅은 묻은 것을 잊지 않는다고 했소. 흙이 봉긋한 데를 보거든 파 보시오. 눈에 안 띄는 것은 가만히 서서 주변을 살피면 드러난다더군.', [BYE]),
+    n('spade_where', HAGEN, '마을 북서쪽 역병 언덕이오. 방울 꽂힌 봉분들 사이, 말뚝만 박아 둔 빈자리. 삽을 들고 그 앞에 서시오.', [BYE]),
+    n('spade_done', HAGEN, '(투구를 벗는다) 고맙소. 해 지기 전에 옮기겠소. 수고비요, 많지는 않소. ……상자가 나왔다고? 그 노인답군. 제 무덤 파 줄 사람 몫까지 묻어 두다니. 쪽지에 적힌 데도 가 보시오. 요른은 허튼 것을 묻는 사람이 아니었소.', [BYE]),
+    n('spade_again', HAGEN, '(창고에서 낡은 삽 한 자루를 꺼내 온다) 요른의 것만은 못하오. 이번엔 잃어버리지 마시오. 죽은 이들이 묻어 둔 것을 맨손으로 꺼낼 수는 없으니.', [BYE]),
   ),
 };
 
@@ -237,8 +258,19 @@ const hagen: Dialogue = {
 const PIP = '아이 핍';
 const pip: Dialogue = {
   id: 'pip',
-  start: [{ cond: [{ hasFlag: 'shard1' }], node: 'after' }, { cond: [], node: 'greet' }],
+  start: [
+    { cond: [{ hasFlag: 'found_pip_bow' }, { notFlag: 'pip_bow_told' }], node: 'bow' },
+    { cond: [{ hasFlag: 'shard1' }], node: 'after' },
+    { cond: [], node: 'greet' },
+  ],
   nodes: nodes(
+    n('bow', PIP, '(당신 등에 멘 것을 보고 말을 멈춘다) ……그거. 손잡이에 뭐라고 새겨져 있어요?', [
+      { text: '"핍"이라고 새겨져 있구나. 네 아버지의 야영지에서 찾았다.', next: 'bow_truth' },
+      { text: '(말없이 활을 내밀어 보여 준다)', next: 'bow_truth' },
+    ]),
+    n('bow_truth', PIP, '(한참 손잡이를 쓰다듬는다) 아빠가 내 이름을 새겼어요. 내가 크면 준다고. ……아빠는 안 와요? (대답을 기다리지 않는다) 그럼 방랑자님이 갖고 있어요. 아직 내 팔이 짧아서 시위가 안 당겨져요. 내가 다 크면, 그때 돌려주러 와요. 약속.', [
+      { text: '약속하마.' },
+    ], [{ setFlag: 'pip_bow_told' }, { skillXp: { id: 'speech', amount: 15 } }]),
     n('greet', PIP, '방랑자님! 늑대 막는 거 다 봤어요! 칼이 휙, 늑대가 깨갱! 진짜 멋있었어요!', [
       { text: '늑대숲에 대해 아는 게 있니?', next: 'hint' },
       { text: '위험하니 집에 들어가렴.', next: 'home' },

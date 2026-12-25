@@ -165,17 +165,21 @@ export const UNIQUES: UniqueDef[] = [
     affixes: [{ id: 'sage', value: 2 }, { id: 'star', value: 15 }] },
 ];
 
+// Treasure maps (data/secrets.ts) come last in a table, so the rolls before them fall as they always did.
 export const LOOT_TABLES: Record<string, LootTable> = {
   wolf: { gold: [2, 6], drops: [
     { chance: 0.65, baseId: 'wolf_pelt' }, { chance: 0.25, baseId: 'raw_meat' }, { chance: 0.06, baseId: 'potion_hp' }, { chance: 0.08, equip: {} }] },
   hollowWolf: { gold: [4, 10], drops: [
     { chance: 0.45, baseId: 'wolf_pelt' }, { chance: 0.3, baseId: 'hollow_ember' }, { chance: 0.1, baseId: 'potion_hp' }, { chance: 0.15, equip: { rarityBoost: 0.1 } }] },
   bandit: { gold: [8, 22], drops: [
-    { chance: 0.25, baseId: 'potion_hp' }, { chance: 0.2, baseId: 'bread' }, { chance: 0.1, baseId: 'ale' }, { chance: 0.3, equip: {} }] },
+    { chance: 0.25, baseId: 'potion_hp' }, { chance: 0.2, baseId: 'bread' }, { chance: 0.1, baseId: 'ale' }, { chance: 0.3, equip: {} },
+    { chance: 0.04, baseId: 'map_bandit' }] },
   banditArcher: { gold: [8, 20], drops: [
-    { chance: 0.2, baseId: 'potion_hp' }, { chance: 0.15, equip: { kind: 'bow' } }, { chance: 0.2, equip: {} }] },
+    { chance: 0.2, baseId: 'potion_hp' }, { chance: 0.15, equip: { kind: 'bow' } }, { chance: 0.2, equip: {} },
+    { chance: 0.04, baseId: 'map_bandit' }] },
   skeleton: { gold: [5, 15], drops: [
-    { chance: 0.5, baseId: 'bone_dust' }, { chance: 0.12, baseId: 'potion_mp' }, { chance: 0.3, equip: { rarityBoost: 0.1 } }] },
+    { chance: 0.5, baseId: 'bone_dust' }, { chance: 0.12, baseId: 'potion_mp' }, { chance: 0.3, equip: { rarityBoost: 0.1 } },
+    { chance: 0.03, baseId: 'map_squire' }] },
   troll: { gold: [25, 50], drops: [
     { chance: 0.85, baseId: 'troll_hide' }, { chance: 0.35, baseId: 'potion_hp_big' }, { chance: 0.75, equip: { rarityBoost: 0.3, minRarity: 'magic' } }] },
   deer: { drops: [{ chance: 1, baseId: 'raw_meat', count: [1, 2] }] },
@@ -193,7 +197,8 @@ export const LOOT_TABLES: Record<string, LootTable> = {
     { chance: 0.4, baseId: 'potion_hp' }, { chance: 0.25, baseId: 'potion_mp' }, { chance: 0.2, baseId: 'potion_sp' }, { chance: 0.5, equip: { rarityBoost: 0.15 } }] },
   chest_rare: { gold: [40, 90], drops: [
     { chance: 1, equip: { rarityBoost: 0.4, minRarity: 'magic' } }, { chance: 0.5, equip: { rarityBoost: 0.3 } },
-    { chance: 0.5, baseId: 'potion_hp_big' }, { chance: 0.15, baseId: 'tome_ward' }] },
+    { chance: 0.5, baseId: 'potion_hp_big' }, { chance: 0.15, baseId: 'tome_ward' }, { chance: 0.1, baseId: 'map_keeper' }] },
   chest_bandit: { gold: [60, 130], drops: [
-    { chance: 1, equip: { rarityBoost: 0.35, minRarity: 'magic' } }, { chance: 0.6, baseId: 'potion_hp', count: [1, 3] }, { chance: 0.3, baseId: 'ale', count: [1, 2] }] },
+    { chance: 1, equip: { rarityBoost: 0.35, minRarity: 'magic' } }, { chance: 0.6, baseId: 'potion_hp', count: [1, 3] }, { chance: 0.3, baseId: 'ale', count: [1, 2] },
+    { chance: 0.3, baseId: 'map_bandit' }] },
 };

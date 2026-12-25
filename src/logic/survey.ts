@@ -11,9 +11,10 @@ export const SURVEY_HINT = '땅을 파고, 숨겨진 것을 찾고, 옛 비석�
 export const SURVEY_ICON = 'skill_survey';
 
 /**
- * XP per deed. Every deed happens once per save, so the whole world holds a fixed amount of 탐사 XP;
- * the numbers are set so that the tutorial dig chain reaches the first perk (8) and a thorough
- * explorer reaches the last one (25) with room to spare (checked against the content in tests/secrets-data.test.ts).
+ * XP per deed. Every deed happens once per save, so the whole world holds a fixed amount of 탐사 XP
+ * (logic/secrets.ts: surveyBudget). The numbers are set so that the first dig chain (요른의 묫자리 → 쪽지 →
+ * 무덤 방울) reaches the first perk (8), about three fifths of everything reaches the last one (25), and
+ * finding it all ends just short of 30 (checked against the content in tests/secrets-data.test.ts).
  *  dig       finishing a dig at a site, at depth 1 (see digXp for deeper ones)
  *  discover  walking into a point of interest for the first time
  *  secret    uncovering a hidden dig site (pulse, treasure map or stone) or taking a shrine's boon
@@ -22,9 +23,9 @@ export const SURVEY_ICON = 'skill_survey';
  *  relic     lifting a relic out of the ground or a tomb
  *  dungeon   looting the end room of an underground place
  */
-export const SURVEY_XP = { dig: 24, discover: 14, secret: 22, lore: 18, senseFind: 4, relic: 45, dungeon: 50 } as const;
+export const SURVEY_XP = { dig: 30, discover: 16, secret: 26, lore: 20, senseFind: 5, relic: 55, dungeon: 60 } as const;
 
-/** Dig XP grows with depth: 1 → 24, 2 → 36, 3 → 48 (deeper holes take longer and hide better things). */
+/** Dig XP grows with depth: 1 → 30, 2 → 45, 3 → 60 (deeper holes take longer and hide better things). */
 export function digXp(depth: number): number {
   const d = Math.min(3, Math.max(1, Math.floor(Number.isFinite(depth) ? depth : 1)));
   return SURVEY_XP.dig * (1 + 0.5 * (d - 1));

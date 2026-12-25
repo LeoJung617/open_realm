@@ -1,6 +1,7 @@
 import type { Game } from './game';
 import type { Enemy } from '../entities/enemy';
-import { QUESTS } from '../data/quests';
+import { QUESTS, QUEST_POI_TARGETS } from '../data/quests';
+import { POI_MAP } from '../data/pois';
 import { startQuest, setStage, completeQuest, activeObjectives, trackedObjective, syncMainQuest, questStageOf, shardCount } from '../logic/quests';
 import { countOf } from '../logic/inventory';
 import { LOC } from '../logic/world';
@@ -83,7 +84,11 @@ export const questApi = {
       for (const t of o.targets) { const l = LOC[t]; if (!l) continue; const d = Math.hypot(l.x - g.player.pos.x, l.z - g.player.pos.z); if (d < bd) { bd = d; id = t; } }
     }
     const l = id ? LOC[id] : null;
-    return l ? { x: l.x, z: l.z } : null;
+    if (l) return { x: l.x, z: l.z };
+    // some objectives lead to a point of interest (a grave, a ruin) and not to a named place
+    const stage = g.state.quests.quests[o.quest]?.stage;
+    const poi = stage ? POI_MAP[QUEST_POI_TARGETS[o.quest]?.[stage] ?? ''] : undefined;
+    return poi ? { x: poi.x, z: poi.z } : null;
   },
   cycleTrack(g: Game) {
     const all = activeObjectives(g.state.quests as any, QUESTS, objState(g));
@@ -117,7 +122,7 @@ export const questApi = {
       case 'elda': return (g.flag('opening_done') && !f.knows_shards) || (shardCount(f) === 3 && !f.elda_castle);
       case 'bron': return !st('pelts') || (st('pelts') === 'collect' && countOf(g.state.inventory, 'wolf_pelt') >= 3);
       case 'mira': return !st('glowcaps') || (st('glowcaps') === 'collect' && countOf(g.state.inventory, 'glowcap') >= 5);
-      case 'hagen': return !st('bandits') || (st('bandits') === 'clear' && !!f.bandits_cleared);
+      case 'hagen': return !st('bandits') || (st('bandits') === 'clear' && !!f.bandits_cleared) || !st('gravedigger') || (st('gravedigger') === 'dig' && !!f.jorun_buried);
       case 'tomlin': return !!f.knows_malrec && !f.has_letter;
       default: return false;
     }

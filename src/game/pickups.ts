@@ -5,6 +5,8 @@ import { groundHeight } from '../logic/world';
 import { resolveCircle } from './collision';
 import { createLootToken, lootKindOf } from '../models/loot';
 import { audio } from '../audio/audio';
+import { isTreasureMap, mapSpent } from '../logic/secrets';
+import { countOf } from '../logic/inventory';
 
 interface Pickup {
   /** where it is now (it flies out in an arc before it settles) */
@@ -45,7 +47,9 @@ export class Pickups {
    */
   drop(x: number, z: number, items: Item[], kind: 'normal' | 'boss' | 'chest', toward?: { x: number; z: number }) {
     const gold = items.filter((i) => i.baseId === 'gold').reduce((a, i) => a + (i.stack ?? 1), 0);
-    const real = items.filter((i) => i.baseId !== 'gold');
+    const st = this.g.state;
+    // a treasure map is found once: not again while the wanderer holds it, and never after its hoard is dug up
+    const real = items.filter((i) => i.baseId !== 'gold' && !(isTreasureMap(i.baseId) && (mapSpent(i.baseId, st) || countOf(st.inventory, i.baseId) > 0 || this.list.some((p) => p.item?.baseId === i.baseId))));
     const n = real.length + (gold > 0 ? 1 : 0);
     if (!n) return;
     const y0 = groundHeight(x, z);

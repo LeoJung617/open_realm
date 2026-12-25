@@ -47,4 +47,22 @@ export const QUESTS: Record<string, QuestDef> = {
       { id: 'done', text: '말렉 경이 맹세를 내려놓았다.' },
     ],
   },
+  gravedigger: {
+    id: 'gravedigger', title: '묘지기의 삽',
+    desc: '역병의 해에 삼백열둘을 혼자 묻은 묘지기 요른이 죽었다. 그의 묫자리를 파 줄 사람이 없다.',
+    stages: [
+      // the grave lies at a point of interest, not a named location: its marker comes from QUEST_POI_TARGETS
+      { id: 'dig', text: '애쉬포드 북서쪽 역병 언덕에서 요른의 묫자리를 파라.', untilFlag: 'jorun_buried', thenText: '경비대장 하겐에게 돌아가 알려라.', thenTarget: 'guard_post' },
+      { id: 'done', text: '요른이 제 손으로 봐 둔 자리에 누웠다.' },
+    ],
+  },
+};
+
+/**
+ * Where a stage points when its place is a point of interest (data/pois.ts) and not a named location:
+ * quest id → stage id → point-of-interest id. It holds until the stage's own flag is set
+ * (after that the stage's thenTarget takes over).
+ */
+export const QUEST_POI_TARGETS: Record<string, Record<string, string>> = {
+  gravedigger: { dig: 'plague_hill' },
 };
