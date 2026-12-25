@@ -1,5 +1,6 @@
 // World layout and terrain height function. Pure: no three.js, no DOM.
 // Coordinates: x east, z south (north = -z). 1 unit = 1 m. Water level = 0.
+import { POIS } from '../data/pois';
 
 export const WORLD_SIZE = 1600;
 export const WORLD_HALF = WORLD_SIZE / 2;
@@ -249,6 +250,8 @@ export function heightAt(x: number, z: number): number {
 }
 
 interface FlatSite { x: number; z: number; r: number; h?: number }
+/** Radius (m) of the level ground around a point of interest. */
+export const POI_PAD = 9;
 const FLAT_SITES: FlatSite[] = [];
 function baseSiteHeight(x: number, z: number): number {
   // evaluate height without flatten sites (avoid recursion by temporarily skipping)
@@ -270,6 +273,9 @@ registerSite(-300, 210, 8);
 registerSite(300, 270, 8);
 registerSite(250, -270, 8);
 registerSite(0, -400, 10);
+// points of interest: the ground is levelled under each (flat to POI_PAD, blending out to 1.8x), so
+// ruins, stones and graves stand true instead of floating over a slope
+for (const p of POIS) registerSite(p.x, p.z, POI_PAD);
 // resolve heights once
 {
   const resolved = FLAT_SITES.map((s) => ({ ...s, h: baseSiteHeight(s.x, s.z) }));
@@ -307,6 +313,13 @@ export function nearestLocation(x: number, z: number, filter?: (l: Location) => 
     const d = Math.hypot(l.x - x, l.z - z);
     if (d < bd) { bd = d; best = l; }
   }
+  return best;
+}
+
+/** Distance (m) to the nearest point of interest; Infinity when there is none. Plants keep clear of them. */
+export function poiDistance(x: number, z: number): number {
+  let best = Infinity;
+  for (const p of POIS) { const d = Math.hypot(p.x - x, p.z - z); if (d < best) best = d; }
   return best;
 }
 

@@ -11,6 +11,7 @@ import { GrassSystem } from '../world/grass';
 import { buildSettlements, type Settlements } from '../world/settlements';
 import { FX } from '../fx/particles';
 import { bodyFxWarmup } from '../fx/bodyfx';
+import { Portraits } from './portrait';
 import { Player } from '../entities/player';
 import { Npc, NPCS } from '../entities/npc';
 import { Enemy } from '../entities/enemy';
@@ -83,9 +84,12 @@ export class Game {
   slowMo = 1;
   /** seconds (real time) the world still stands almost still after a landed hit */
   hitstopT = 0;
+  /** a deed that takes time and holds the wanderer in place (digging, praying); moving or being struck breaks it */
+  channel: Channel | null = null;
   private musicMood = '';
   lantern = new THREE.PointLight(0xffb070, 0, 16, 1.4);
   lightPool!: LightPool;
+  portraits!: Portraits;
   private surfRad = new THREE.Color();
   private surfRim = new THREE.Color();
 
@@ -124,6 +128,7 @@ export class Game {
     scene.add(this.player.root);
     scene.add(this.lantern);
     this.lightPool = new LightPool(scene, 6);
+    this.portraits = new Portraits(this.engine, this.sky);
     for (const d of NPCS) { const n = new Npc(d); this.npcs.push(n); scene.add(n.root); }
     this.combat = new Combat(this);
     this.interact = new Interactions(this);
@@ -219,6 +224,36 @@ export class Game {
     this.state.stats.goldEarned += n;
     this.ui.notify(`금화 <span class="gold">${n}</span>`, 'loot', 2.5);
     audio.play('gold', { volume: 0.6 });
+  }
+
+  /** Starts a timed deed. The wanderer stands still until it ends; `tick` runs every frame with progress 0..1. */
+  startChannel(label: string, dur: number, onDone: () => void, o: { onCancel?: () => void; tick?: (dt: number, frac: number) => void } = {}) {
+    this.cancelChannel();
+    this.channel = { label, t: 0, dur: Math.max(0.1, dur), onDone, onCancel: o.onCancel, tick: o.tick };
+    this.player.crouching = false;
+  }
+  cancelChannel() {
+    const c = this.channel;
+    if (!c) return;
+    this.channel = null;
+    if (this.player.action === 'interact') this.player.action = 'none';
+    c.onCancel?.();
+  }
+  private updateChannel(dt: number, controls: boolean) {
+    const c = this.channel;
+    if (!c) return;
+    const inp = this.input, pl = this.player;
+    const moved = inp.isDown('forward') || inp.isDown('back') || inp.isDown('left') || inp.isDown('right') || Math.hypot(inp.touchMove.x, inp.touchMove.y) > 0.3;
+    if (!controls || moved || pl.dead || pl.action === 'hit' || pl.action === 'roll' || inp.wasPressed('attack') || inp.wasPressed('menu')) { this.cancelChannel(); return; }
+    // the working motion, over and over
+    if (pl.action === 'none') pl.startAction('interact');
+    c.t += dt;
+    c.tick?.(dt, Math.min(1, c.t / c.dur));
+    if (c.t >= c.dur) {
+      this.channel = null;
+      if (pl.action === 'interact') pl.action = 'none';
+      c.onDone();
+    }
   }
 
   flag(f: string) { return !!this.state.flags[f]; }
@@ -541,10 +576,11 @@ export class Game {
         if (input.wasPressed('potion')) this.quickPotion();
         for (let i = 0; i < 4; i++) if (input.wasPressed((`spell${i + 1}`) as any)) this.combat.castSlot(i);
         if (input.wasPressed('switchWeapon')) this.combat.switchWeapon();
-        if (input.wasPressed('interact')) this.interact.activate();
+        if (input.wasPressed('interact') && !this.channel) this.interact.activate();
         if (input.wasPressed('track')) questApi.cycleTrack(this);
       }
-      this.player.update(dt, input, this.cam, controls);
+      this.updateChannel(dt, controls);
+      this.player.update(dt, input, this.cam, controls && !this.channel);
       this.updateVitals(dt);
 
       // ---------- world simulation
@@ -581,10 +617,14 @@ export class Game {
     this.water.update(t, this.sky.sunDir, this.sky.sun.color, this.sky.horizonColor, this.sky.night, this.weatherFx.rain, this.sky.zenithColor);
     const camPos = this.engine.camera.position;
     this.veg.update(t, camPos, this.weatherFx.wind);
-    this.grass.update(t, ppos, ppos, this.weatherFx.wind);
-    const ffZone = Math.max(regionMasks(ppos.x, ppos.z).bog, 0.5 * (1 - regionMasks(ppos.x, ppos.z).snow));
+    // underground there is no grass, water, rain or firefly: only stone, torchlight and the dark
+    const indoor = this.sky.indoor > 0.5;
+    this.grass.group.visible = !indoor;
+    this.water.mesh.visible = !indoor;
+    if (!indoor) this.grass.update(t, ppos, ppos, this.weatherFx.wind);
+    const ffZone = indoor ? 0 : Math.max(regionMasks(ppos.x, ppos.z).bog, 0.5 * (1 - regionMasks(ppos.x, ppos.z).snow));
     this.fx.setView(this.engine.renderer.domElement.height, this.engine.pixelLines > 0);
-    this.fx.update(realDt, t, camPos, this.weatherFx.rain, this.sky.night, ffZone);
+    this.fx.update(realDt, t, camPos, indoor ? 0 : this.weatherFx.rain, this.sky.night, ffZone);
     this.updateFires(realDt);
     for (const b of this.settle.windmillBlades) b.rotation.z += realDt * (0.4 + this.weatherFx.wind * 0.8);
     // window glow at night
@@ -863,11 +903,14 @@ export class Game {
   }
 }
 
+interface Channel { label: string; t: number; dur: number; onDone: () => void; onCancel?: () => void; tick?: (dt: number, frac: number) => void }
+
 const HAZE: [keyof ReturnType<typeof regionMasks>, number, number][] = [
-  ['bog', 0x6c7044, 1], ['snow', 0x8494a8, 0.55], ['castle', 0x4a3a62, 0.9], ['forest', 0x4a5644, 0.5],
+  ['bog', 0x6c7044, 1], ['snow', 0x8494a8, 0.55], ['castle', 0x3a2a52, 1.15], ['forest', 0x4a5644, 0.5],
 ];
 
 function regionFog(x: number, z: number): number {
   const m = regionMasks(x, z);
-  return m.bog * 0.0045 + m.snow * 0.0006 + m.forest * 0.0012;
+  // the castle sits in a violet murk: the void presses hardest there
+  return m.bog * 0.0045 + m.snow * 0.0006 + m.forest * 0.0012 + m.castle * 0.0034;
 }

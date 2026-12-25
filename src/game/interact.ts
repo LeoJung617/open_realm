@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import type { Game } from './game';
 import type { Npc } from '../entities/npc';
 import type { Enemy } from '../entities/enemy';
+import { Enemy as EnemyClass } from '../entities/enemy';
+import { createHumanoid } from '../models/humanoid';
 import { DIALOGUES } from '../data/dialogues';
 import { SHOPS } from '../data/shops';
 import { LORE } from '../data/lore';
@@ -30,7 +32,18 @@ type Target =
   | { kind: 'shard'; n: 1 | 2 | 3; d: number }
   | { kind: 'note'; idx: number; d: number }
   | { kind: 'camp'; id: string; d: number }
-  | { kind: 'barrier'; d: number };
+  | { kind: 'barrier'; d: number }
+  | { kind: 'ext'; ext: ExtTarget; d: number };
+
+/** Something another system (digging, stones, shrines, doors) offers to the E key. */
+export interface ExtTarget {
+  /** distance from the wanderer, m: the nearest target of any kind wins */
+  d: number;
+  /** what follows the key cap in the prompt (HTML) */
+  prompt: string;
+  activate: () => void;
+}
+export type TargetProvider = (p: THREE.Vector3, add: (t: ExtTarget) => void) => void;
 
 const NOTE_POS: Record<string, [number, number]> = {
   decree: [-5, 315], hunter: [-305, 205], herbalist_note: [305, 265], knight_journal: [423, -461],
@@ -53,6 +66,8 @@ export class Interactions {
   private portcullisOpen = 0;
   private barrierFade = 1;
   private barkT = new Map<string, number>();
+  /** other systems add their own E-key targets here */
+  providers: TargetProvider[] = [];
 
   constructor(g: Game) {
     this.g = g;
@@ -132,6 +147,7 @@ export class Interactions {
     for (const id of CAMPS) { const l = LOC[id]; const d = Math.hypot(l.x - p.x, l.z - p.z); if (d < 3.6) consider({ kind: 'camp', id, d }); }
     const gate = LOC.castle_gate;
     if (!castleUnlocked(g.state.flags) && Math.hypot(gate.x - p.x, gate.z - 1 - p.z) < 6) consider({ kind: 'barrier', d: 5 });
+    for (const provide of this.providers) provide(p, (ext) => consider({ kind: 'ext', ext, d: ext.d }));
     this.target = best;
     this.promptHtml = best ? this.promptFor(best) : null;
   }
@@ -146,6 +162,7 @@ export class Interactions {
       case 'note': { const n = LORE.find((l) => l.id === this.notes[t.idx].id)!; return `${k}읽기 — ${n.title}`; }
       case 'camp': return `${k}모닥불에서 쉬기`;
       case 'barrier': return `${k}결계를 살핀다`;
+      case 'ext': return `${k}${t.ext.prompt}`;
     }
   }
 
@@ -206,6 +223,7 @@ export class Interactions {
       case 'note': return this.readNote(t.idx);
       case 'camp': return this.camp(t.id);
       case 'barrier': g.ui.notify(MISC_TEXT.barrier, 'warn', 4); audio.play('error'); return;
+      case 'ext': return t.ext.activate();
     }
   }
 
@@ -275,7 +293,23 @@ export class Interactions {
     });
     if (!choices.length) choices.push({ label: dl.pendingFight ? '(무기를 든다)' : '(대화를 마친다)', enabled: true, cls: '' });
     dl.choices = vis.length;
-    this.g.ui.showDialogue(node.speaker, node.text, choices, (i) => this.choose(i));
+    // the portrait is the dialogue box's optional fifth argument (the pixel UI shows it; the old UI ignores it)
+    (this.g.ui.showDialogue as (...a: unknown[]) => void).call(this.g.ui, node.speaker, node.text, choices, (i: number) => this.choose(i), this.portraitOf(dl));
+  }
+
+  /** The speaker's face for the dialogue box (the model itself, drawn small). */
+  private portraitOf(dl: { npc?: Npc; boss?: Enemy }): string | null {
+    const g = this.g;
+    if (dl.npc) {
+      const def = dl.npc.def;
+      return g.portraits.get(`npc:${def.id}`, () => { const r = createHumanoid(def.look); r.setWeapon('none'); return r; });
+    }
+    if (dl.boss?.human) {
+      const def = dl.boss.def;
+      // a second body of the same kind, made only to sit for the picture
+      return g.portraits.get(`enemy:${def.id}`, () => { const e = new EnemyClass(def, 0, 0); e.human!.setWeapon('none'); return e.human!; });
+    }
+    return null;
   }
 
   private choose(i: number) {

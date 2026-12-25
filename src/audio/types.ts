@@ -6,7 +6,9 @@ export type SfxName =
   | 'pickup' | 'gold' | 'equip' | 'potion' | 'chestOpen' | 'doorOpen' | 'pageTurn'
   | 'levelUp' | 'skillUp' | 'questUpdate' | 'discover' | 'shardGet' | 'uiClick' | 'uiHover' | 'uiOpen' | 'uiClose' | 'error'
   | 'wolfGrowl' | 'wolfHowl' | 'wolfBite' | 'wolfYelp' | 'skeletonRattle' | 'trollRoar' | 'bossRoar' | 'witchCackle' | 'humanGrunt' | 'humanDeath' | 'playerHurt'
-  | 'fireCrackle' | 'barrierHum' | 'portcullis' | 'heartbeat' | 'death';
+  | 'fireCrackle' | 'barrierHum' | 'portcullis' | 'heartbeat' | 'death'
+  | 'dig' | 'digFind' | 'sense' | 'senseHit' | 'relic' | 'stoneRead' | 'shrine' | 'stoneDoor' | 'ambush' | 'crit' | 'ashes' | 'elite' | 'lootRare'
+  | 'ghoulSnarl' | 'wraithWail' | 'spiderHiss' | 'batScreech' | 'houndBark';
 
 export type MusicMood = 'title' | 'explore_day' | 'explore_night' | 'village' | 'combat' | 'boss' | 'victory' | 'silence';
 
@@ -41,6 +43,8 @@ export const SFX_NAMES: readonly SfxName[] = [
   'levelUp', 'skillUp', 'questUpdate', 'discover', 'shardGet', 'uiClick', 'uiHover', 'uiOpen', 'uiClose', 'error',
   'wolfGrowl', 'wolfHowl', 'wolfBite', 'wolfYelp', 'skeletonRattle', 'trollRoar', 'bossRoar', 'witchCackle', 'humanGrunt', 'humanDeath', 'playerHurt',
   'fireCrackle', 'barrierHum', 'portcullis', 'heartbeat', 'death',
+  'dig', 'digFind', 'sense', 'senseHit', 'relic', 'stoneRead', 'shrine', 'stoneDoor', 'ambush', 'crit', 'ashes', 'elite', 'lootRare',
+  'ghoulSnarl', 'wraithWail', 'spiderHiss', 'batScreech', 'houndBark',
 ];
 
 export const MUSIC_MOODS: readonly MusicMood[] = ['title', 'explore_day', 'explore_night', 'village', 'combat', 'boss', 'victory', 'silence'];

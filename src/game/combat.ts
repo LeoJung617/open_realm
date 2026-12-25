@@ -139,7 +139,7 @@ export class Combat {
       g.fx.crit(hitPos.x, hitPos.y, hitPos.z);
       this.hitstop(0.11);
       g.cam.addShake(0.45);
-      audio.play('parry', { volume: 0.35, pitch: 1.5 });
+      audio.play('crit', { volume: 0.8 });
     }
     if (sneak) { g.ui.notify(`은신 공격! ×${(g.mods.sneakMult * daggerBonus * uniqueSneak).toFixed(1)}`, '', 2); g.gainXp('stealth', XP_REWARDS.sneakAttack ?? 15); }
     // skill xp

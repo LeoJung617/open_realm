@@ -504,4 +504,152 @@ export const SFX: Record<SfxName, SfxDef> = {
     tn(v, 2.8, 'sine', 60, 0.14, 0.3, 0.004, 40, lp);
     tn(v, 3.02, 'sine', 53, 0.12, 0.2, 0.004, 38, lp);
   } },
+
+  // ---- digging, secrets, the underground ----
+  /** the spade bites into earth and the load is thrown aside */
+  dig: { gain: 0.9, reverb: 0.08, fn: (v, p) => {
+    thump(v, 0, 95 * p, 0.7, 0.12);
+    const { f } = nz(v, 0, 0.2, 'brown', 'lowpass', 900 * p, 0.8, 0.7, 0.004);
+    v.sweep(f.frequency, 0, 1400 * p, 380 * p, 0.2);
+    nz(v, 0.01, 0.12, 'white', 'bandpass', 2400 * p, 1.2, 0.16, 0.002);
+    crackles(v, 0.22, 0.2, 5, 0.12);
+    nz(v, 0.24, 0.18, 'pink', 'lowpass', 700, 0.7, 0.22, 0.03);
+  } },
+  /** the spade strikes something that is not earth */
+  digFind: { gain: 0.85, reverb: 0.3, fn: (v, p) => {
+    thump(v, 0, 140 * p, 0.6, 0.1);
+    partials(v, 0, 330 * p, CLANK, 0.3);
+    nz(v, 0, 0.05, 'white', 'bandpass', 2000, 2, 0.35);
+    chime(v, 0.12, mtof(81), 0.07, 1.1);
+    chime(v, 0.2, mtof(88), 0.05, 1.3);
+  } },
+  /** a held breath going out over the ground */
+  sense: { gain: 0.7, reverb: 0.55, tonal: true, fn: (v, p) => {
+    const s = st(p);
+    const env = v.gain(0, v.out);
+    v.swell(env.gain, 0, 0.12, 0.32, 0.25, 0.9);
+    const lp = v.filter('lowpass', 900, 0.8, env);
+    const o = v.osc('triangle', mtof(50 + s), 0, 1.4, lp);
+    v.sweep(o.frequency, 0, mtof(50 + s), mtof(57 + s), 0.9);
+    v.osc('sine', mtof(62 + s), 0, 1.4, lp, 6);
+    const { f } = nz(v, 0, 1.1, 'pink', 'bandpass', 500, 1.4, 0.2, 0.25);
+    v.sweep(f.frequency, 0, 400, 2600, 1.0);
+    chime(v, 0.55, mtof(86 + s), 0.035, 1.4);
+  } },
+  /** one hidden thing answers */
+  senseHit: { gain: 0.6, reverb: 0.5, tonal: true, fn: (v, p) => {
+    const s = st(p);
+    chime(v, 0, mtof(81 + s), 0.09, 1.0);
+    chime(v, 0.07, mtof(88 + s), 0.07, 1.3);
+    chime(v, 0.07, mtof(88 + s) * 2.01, 0.02, 0.6);
+  } },
+  /** a relic of the fallen house is lifted into the light */
+  relic: { gain: 0.8, reverb: 0.65, tonal: true, duck: 3.2, fn: (v, p) => {
+    const s = st(p);
+    choir(v, 0, [45 + s, 52 + s, 57 + s, 60 + s], 2.2, 0.15, 'a', 0.5, 1.8);
+    bell(v, 0.05, 57 + s, 0.16, 3.2);
+    [57, 60, 64, 69, 72, 76].forEach((m, i) => pluck(v, 0.35 + i * 0.13, m + s, 0.36, 'harp'));
+    bell(v, 1.25, 81 + s, 0.08, 2.6);
+    strings(v, 0.2, 45 + s, 2.0, 0.12, 0.6, v.out, 0.35);
+  } },
+  /** old words cut in stone, read aloud by no one */
+  stoneRead: { gain: 0.75, reverb: 0.6, tonal: true, duck: 1.5, fn: (v, p) => {
+    const s = st(p);
+    const env = v.gain(0, v.out);
+    v.swell(env.gain, 0, 0.4, 0.28, 0.5, 1.0);
+    const lp = v.filter('lowpass', 420, 1.2, env);
+    v.osc('sine', mtof(38 + s), 0, 2, lp);
+    v.osc('triangle', mtof(45 + s), 0, 2, lp, -5);
+    nz(v, 0.1, 1.2, 'pink', 'bandpass', 2600, 3, 0.05, 0.4);
+    bell(v, 0.3, 62 + s, 0.1, 2.4);
+  } },
+  shrine: { gain: 0.8, reverb: 0.65, tonal: true, duck: 2.4, fn: (v, p) => {
+    const s = st(p);
+    choir(v, 0, [50 + s, 57 + s, 62 + s, 65 + s], 1.8, 0.16, 'o', 0.5, 1.6);
+    bell(v, 0.1, 62 + s, 0.14, 3);
+    bell(v, 0.9, 69 + s, 0.09, 2.6);
+    drumLow(v, 0, 0.35, v.out, 0.8);
+  } },
+  /** a slab of stone dragged aside; steps going down */
+  stoneDoor: { gain: 1.0, reverb: 0.5, duck: 1.2, fn: (v, p) => {
+    const env = v.gain(0, v.out);
+    v.swell(env.gain, 0, 0.2, 0.75, 0.9, 0.3);
+    const lp = v.filter('lowpass', 520 * p, 1.2, env);
+    const am = v.gain(0.6, lp);
+    v.lfo(rand(17, 23), 0.4, 0, 1.5, am.gain, 'sawtooth');
+    v.noise('brown', 0, 1.5, am);
+    const { f } = nz(v, 0.1, 1.1, 'pink', 'bandpass', 900, 4, 0.2, 0.2);
+    v.path(f.frequency, 0.1, 1.1, [700, 1100, 800, 950]);
+    thump(v, 1.35, 62 * p, 0.9, 0.3);
+    nz(v, 1.35, 0.25, 'brown', 'lowpass', 300, 0.7, 0.6);
+    crackles(v, 1.4, 0.4, 6, 0.1);
+  } },
+  /** something under the earth was waiting */
+  ambush: { gain: 0.85, reverb: 0.4, duck: 1.2, fn: (v, p) => {
+    const s = st(p);
+    drumBoom(v, 0, 0.7);
+    brass(v, 0, 38 + s, 0.5, 0.3);
+    brass(v, 0, 44 + s, 0.5, 0.22);
+    const { f } = nz(v, 0, 0.4, 'white', 'bandpass', 800, 2, 0.3, 0.3);
+    v.sweep(f.frequency, 0, 500, 4200, 0.4);
+    strings(v, 0.05, 74 + s, 0.5, 0.1, 0.02, v.out, 0.9);
+    strings(v, 0.05, 75 + s, 0.5, 0.1, 0.02, v.out, 0.9);
+  } },
+  /** a blow that found the gap */
+  crit: { gain: 0.8, reverb: 0.22, fn: (v, p) => {
+    partials(v, 0, 1180 * p, PARRY, 0.22);
+    thump(v, 0, 120 * p, 0.85, 0.16);
+    nz(v, 0, 0.035, 'white', 'highpass', 3500, 0.7, 0.5);
+    nz(v, 0.004, 0.12, 'pink', 'bandpass', 900 * p, 1.4, 0.3);
+  } },
+  /** a body going to ash */
+  ashes: { gain: 0.55, reverb: 0.35, fn: (v, p) => {
+    const { f } = nz(v, 0, 1.3, 'pink', 'highpass', 2200 * p, 0.7, 0.3, 0.25);
+    v.sweep(f.frequency, 0, 1400 * p, 5200 * p, 1.3);
+    nz(v, 0.05, 0.9, 'brown', 'lowpass', 500, 0.7, 0.22, 0.3);
+    crackles(v, 0.1, 0.9, 9, 0.06);
+  } },
+  /** a named horror steps out */
+  elite: { gain: 0.7, reverb: 0.5, tonal: true, duck: 1, fn: (v, p) => {
+    const s = st(p);
+    brass(v, 0, 41 + s, 0.9, 0.28);
+    brass(v, 0, 47 + s, 0.9, 0.2);
+    choir(v, 0, [41 + s, 47 + s], 0.8, 0.1, 'o', 0.2, 0.8);
+    drumLow(v, 0, 0.5, v.out, 0.7);
+  } },
+  lootRare: { gain: 0.6, reverb: 0.45, tonal: true, fn: (v, p) => {
+    const s = st(p);
+    [76, 81, 88].forEach((m, i) => chime(v, i * 0.07, mtof(m + s), 0.08, 0.9));
+    chime(v, 0.21, mtof(93 + s), 0.05, 1.4);
+  } },
+
+  // ---- the new dead and the things that crawl ----
+  ghoulSnarl: { gain: 0.7, reverb: 0.2, fn: (v, p) => {
+    const sat = v.shaper(softClipCurve(2.4), v.out);
+    vocal(v, 0, 0.55, [210 * p, 260 * p, 170 * p], [[700, 4], [1500, 6], [2600, 8]], 0.4, { noise: 0.6, attack: 0.02, release: 0.15, vibrato: 45, vibratoRate: 19, dest: sat });
+    nz(v, 0, 0.5, 'pink', 'bandpass', 1800, 2, 0.12, 0.05);
+  } },
+  wraithWail: { gain: 0.6, reverb: 0.7, fn: (v, p) => {
+    vocal(v, 0, 1.6, [520 * p, 610 * p, 470 * p, 390 * p], [[900, 6], [1400, 8], [3000, 10]], 0.22, { noise: 0.35, attack: 0.3, release: 0.7, vibrato: 18, vibratoRate: 5 });
+    vocal(v, 0.05, 1.5, [262 * p, 300 * p, 236 * p, 196 * p], [[600, 5], [1200, 7]], 0.14, { noise: 0.5, attack: 0.4, release: 0.7, vibrato: 12, vibratoRate: 4 });
+  } },
+  spiderHiss: { gain: 0.6, reverb: 0.15, fn: (v, p) => {
+    const { f } = nz(v, 0, 0.5, 'white', 'bandpass', 5200 * p, 3, 0.4, 0.05);
+    v.path(f.frequency, 0, 0.5, [4200 * p, 6400 * p, 5000 * p]);
+    for (let i = 0; i < 7; i++) nz(v, 0.05 + i * rand(0.035, 0.06), 0.012, 'white', 'bandpass', rand(2200, 3400) * p, 8, 0.3, 0.001);
+  } },
+  batScreech: { gain: 0.45, reverb: 0.3, fn: (v, p) => {
+    for (let i = 0; i < 3; i++) {
+      const at = i * rand(0.07, 0.1);
+      const { o } = tn(v, at, 'sawtooth', 3600 * p, 0.06, 0.12, 0.004, 5200 * p, v.filter('bandpass', 4400, 3, v.out));
+      void o;
+      nz(v, at, 0.05, 'white', 'highpass', 5000, 0.7, 0.12, 0.003);
+    }
+  } },
+  houndBark: { gain: 0.7, reverb: 0.2, fn: (v, p) => {
+    const sat = v.shaper(softClipCurve(2), v.out);
+    vocal(v, 0, 0.16, [230 * p, 150 * p], [[520, 4], [1100, 5]], 0.5, { noise: 0.45, attack: 0.006, release: 0.06, dest: sat });
+    vocal(v, 0.24, 0.2, [250 * p, 140 * p], [[560, 4], [1150, 5]], 0.5, { noise: 0.5, attack: 0.006, release: 0.08, dest: sat });
+    for (let i = 0; i < 4; i++) nz(v, 0.05 + i * 0.1, 0.02, 'white', 'bandpass', rand(1500, 2600), 7, 0.18, 0.001);
+  } },
 };

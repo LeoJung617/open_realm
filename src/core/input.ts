@@ -2,13 +2,13 @@
 export type Action =
   | 'forward' | 'back' | 'left' | 'right' | 'sprint' | 'crouch' | 'jump' | 'roll'
   | 'attack' | 'block' | 'interact' | 'potion' | 'spell1' | 'spell2' | 'spell3' | 'spell4'
-  | 'inventory' | 'skills' | 'map' | 'journal' | 'menu' | 'switchWeapon' | 'track';
+  | 'inventory' | 'skills' | 'map' | 'journal' | 'menu' | 'switchWeapon' | 'track' | 'sense';
 
 const KEYMAP: Record<string, Action> = {
   KeyW: 'forward', ArrowUp: 'forward', KeyS: 'back', ArrowDown: 'back', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right',
   ShiftLeft: 'sprint', ShiftRight: 'sprint', KeyC: 'crouch', ControlLeft: 'crouch', Space: 'roll',
   KeyE: 'interact', KeyF: 'interact', KeyQ: 'potion', Digit1: 'spell1', Digit2: 'spell2', Digit3: 'spell3', Digit4: 'spell4',
-  KeyI: 'inventory', Tab: 'inventory', KeyK: 'skills', KeyM: 'map', KeyJ: 'journal', Escape: 'menu', KeyR: 'switchWeapon', KeyT: 'track',
+  KeyI: 'inventory', Tab: 'inventory', KeyK: 'skills', KeyM: 'map', KeyJ: 'journal', Escape: 'menu', KeyR: 'switchWeapon', KeyT: 'track', KeyV: 'sense',
 };
 
 export class Input {
