@@ -37,6 +37,7 @@ title: Open Realm PROGRESS
 - **20:40 A(캐릭터) 완료.** 어둠 속 가독성(녹슨 무광 금속, 망령 수의 뒤집힘 수정, 가슴·눈 빛), 지킴이 2종 차별화(등불 든 등불지기, 은빛 왕릉지기), 공격 준비 동작(할퀴기·덮치기·내려찍기). 리드 연결: 타격 시점을 새 동작에 맞춤(할퀴기 0.47, 내려찍기 0.52), 주민 역할 복장(촌장·대장장이+망치·약초꾼·여관 주인·경비병+창), 지하 우두머리 곁에 서는 빛 하나(`keeperLight`, 항상 장면에 있어 셰이더 재빌드 없음). 확인: 실제 서리봉 왕릉에서 `shots/av2-0.png`(전: 우두머리가 어둠에 묻힘) → `shots/av3-0.png`(후), 대장장이 `shots/av-1.png`; tsc 통과, vitest 315개 통과. A가 밝힌 약점: 손이 벙어리장갑 모양, 맨머리 뒷모습이 둥긂, 준비 동작은 정지 자세로만 확인. 다음: C3(탐험 지점 16종) 단독 재개.
 - **21:05 C3(소품) 완료.** `createPoi`가 16종·32곳 모두를 실제 장소로 세움(교수대·납골당 입구·예배당 폐허·야영지·난파 수레 등, 장소별 변형). 리드 연결: `ExploreKit.poi`에 장소 id 전달. 확인(실제 트리): 던전 문 8곳 모두 새 모형에서 입장됨, 화면 `shots/poi-1.png`(교수대)·`poi-2.png`(납골당)·`poi-3.png`(예배당, 밤), 콘솔 오류 없음; tsc 통과, vitest 315개 통과. C3가 밝힌 약점: 난파선·야영지·우물·전장은 멀리서 윤곽이 낮음, 두 농가가 비슷함, 눈 더미가 평평함, 조각상 얼굴이 거침; 5곳은 삼각형 6천 초과(최대 8435). 남은 문제: 지점 위에 나무가 서 있음(C1 차례). 다음: B(짐승) 단독 재개.
 - **21:30 B(짐승) 완료. 사용 한도 60% 넘음 → 사용자 지시로 리드를 Opus로 전환(형태 작업은 Fable로 끝냄, 연결·검증·검수·문서는 Opus).** B: 박쥐 새로 만듦(1.4 m 높이에서 날갯짓), 뼈 사냥개를 늑대 크기로 키우고 뼈대 윤곽 강조, 사슴·멧돼지·트롤을 새 키트로 옮겨 옛 `creatures.ts`(1628줄)를 12줄 색인으로 교체, 까마귀(아직 미사용). 리드: 박쥐 연결. 확인(실제 트리): `shots/bz-0.png`(박쥐·사냥개·늑대·트롤·멧돼지·사슴), `shots/bz-1.png`(트롤 근접), 박쥐·트롤과 6초 전투에서 추격↔공격 반복, 콘솔 오류 없음; vitest 315개, 빌드, e2e 9/9 통과. 범위 축소(60% 규칙): 새 풀(C1 2차)과 마을 재배치(C2)는 하지 않음. 다음: 1080p 성능 측정 → `npm run check` → 독립 플레이 검수(Opus).
+- **21:45 빌드 크기:** 글꼴 패키지 전체 CSS(모든 변형 + ttf)를 쓰던 것을 실제로 쓰는 4개 woff2만 선언하도록 바꿈(`src/ui/fonts.css`): 빌드 42 MB → 3.2 MB, 글꼴 로드 확인(`shots/ft-0.png`), 빌드판 e2e 9/9.
 - 사람 확인 대기(1차에서 이월): R-08 오디오 톤, R-13 전체 인상, 1-3-9 원칙·PLAN 0~2의 (inferred) 항목, R-11 가격·판매안.
 - 시연: `npm run dev` → http://localhost:5173 (또는 `npm run build && npm run preview`).
 
@@ -116,7 +117,7 @@ title: Open Realm PROGRESS
 
 ### R-14
 - [x] T-36 도트 렌더 파이프라인: 저해상도 버퍼·정수 배율(`src/logic/pixel.ts`)·깊이 외곽선(알파 = 외곽선 가중치)·색 단계/디더, 설정 `pixel` 연결, 갤러리 미리보기에 같은 외곽선 (리드) (12-25)
-- [ ] T-37 어두운 색 보정·하늘/안개/지형 팔레트(12-25 적용: 잿빛 하늘·지역별 안개색·등불)·밤과 지하 밝기 하한·1080p 성능 측정 (리드) — 측정이 남음. 12-25 19:50: 밝기 설정(`settings.brightness` 0~1, 기본 0.5 = 설계 그대로, 최종 색 보정의 감마로 적용) 추가 — 자정 들판 비교 `shots/br-0.png`(기본)·`shots/br-1.png`(최대). 설정 화면 슬라이더는 D에게 요청. 1080p 성능 측정은 에이전트가 모두 멈춘 뒤 단독으로
+- [ ] T-37 어두운 색 보정·하늘/안개/지형 팔레트(12-25 적용: 잿빛 하늘·지역별 안개색·등불)·밤과 지하 밝기 하한·1080p 성능 측정 (리드) — 측정이 남음. 12-25 19:50: 밝기 설정(`settings.brightness` 0~1, 기본 0.5 = 설계 그대로, 최종 색 보정의 감마로 적용) 추가 — 자정 들판 비교 `shots/br-0.png`(기본)·`shots/br-1.png`(최대). 설정 화면 슬라이더는 D에게 요청. 1080p 성능 측정은 에이전트가 모두 멈춘 뒤 단독으로 — 12-25 21:40 측정(에이전트 없이, 빌드판, 1920×1080 high, vsync 끔, `node scripts/perf.mjs high`): village 306 fps / forest 360 / bog 446 / frost 330 / castle 416 / village-night 303, p95 3.4~4.0 ms, draw calls 563~1044. 이 PC의 GPU 기준이며 저사양 기기는 미측정
 
 ### R-15
 - [ ] T-38 인간형 재설계: 주인공·주민·인간형 적 + 구울·망령·공허 사제·납골당 수호자 (에이전트 A, `src/models/humanoid.ts`)
@@ -202,6 +203,7 @@ title: Open Realm PROGRESS
 | R-10 | matches | `scripts/touch.mjs` 4/4(915×412 터치 에뮬레이션): 터치 버튼 표시, 스틱 이동 8 m, 공격 버튼 휘두르기 | self-review | 2026-12-21 |
 | R-13 | matches (1)~(7); (8) 사람 확인 | (1) 갤러리 `surfaces`·`surfaces2` 샘플판(18종) (2) `shots/gallery-heads.png`·`gallery-chars.png`·`gallery-knight.png` (3) `shots/gallery-bst-*.png`·`gallery-creatures.png` (4) `shots/gallery-trees*.png`·`gallery-house.png`·`gallery-castle.png`·`scene-forest.png` (5) 게임 스크린샷(마을·숲·늪·서리봉·밤, look.mjs) (6) `BASE=http://localhost:4173/ node scripts/perf.mjs high` 1080p: 마을 126 / 숲 124 / 늪 197 / 서리봉 153 / 왕성 169 / 마을 밤 120 fps, 최대 프레임 58 ms (7) `npm run check`(vitest 145 passed, build, secret-scan 0, audit 0) · e2e 9/9 · flow 16/16 · systems 11/11 · touch 4/4, 콘솔 오류 0. 부가: 타이틀까지 22.9 s → 4.4 s(변경 전 2.3 s), 지역 첫 진입 멈춤 20 s → ≤0.25 s | self-review + independent (렌더링·광원 리뷰: 버그 없음, 시각 문제 3건 중 2건 수정 — AO 안개 후광·역광 1프레임 지연. 메뉴 중 마법탄 빛 꺼짐은 영향 작아 보류) | 2026-12-21 |
 | R-09 | matches | `scripts/e2e.mjs` 9/9(오프닝 중 저장 후 이어하기 포함): 타이틀→새 게임→이동→저장→새로고침→이어하기 위치·금화 유지; `scripts/systems.mjs` "settings change graphics quality"; `tests/save*`(손상 데이터 거부) | self-review + independent (게임 결합 코드 리뷰, 9건 수정) | 2026-12-21 |
+| R-14~R-20 (중간) | matches so far (사람 확인·독립 검수 전) | 12-25 21:45: `npm run check` 통과(tsc, vitest 30개 파일/315개, build, secret-scan 188개 파일 clean, npm audit 0 vulnerabilities); `node scripts/e2e.mjs` 9/9(빌드판 포함), flow 16/16, systems 11/11, touch 4/4(20:05 실행); 1080p 성능 303~446 fps; 던전 8곳 입장→보상 순회 | self-review (독립 플레이 검수 R-21 예정) | 2026-12-25 |
 
 ## Security check
 | # | Criterion (pass/fail) | Result | Evidence link | Date |

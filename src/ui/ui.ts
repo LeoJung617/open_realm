@@ -2,7 +2,7 @@
  * The interface of the game: one root laid out on the pixel grid (scale.ts) holding the HUD, the things pinned
  * to the world, toasts, the menu, dialogue, shop, reader and the full screens. Game code talks only to this class.
  */
-import 'galmuri/dist/galmuri.css';
+import './fonts.css';
 import './style.css';
 import { initGlyphs, glyph, glyphCanvas } from './icons';
 import { initArt, initEdgeArt } from './art';

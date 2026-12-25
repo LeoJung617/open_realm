@@ -1,0 +1,6 @@
+/* Only the Galmuri faces the interface uses (OFL-1.1, npm `galmuri`), woff2 only.
+   The package's own stylesheet declares every face with a TrueType fallback, which put about 40 MB into the build. */
+@font-face { font-family: 'Galmuri9'; font-weight: normal; font-display: swap; src: url('galmuri/dist/Galmuri9.woff2') format('woff2'); }
+@font-face { font-family: 'Galmuri11'; font-weight: normal; font-display: swap; src: url('galmuri/dist/Galmuri11.woff2') format('woff2'); }
+@font-face { font-family: 'Galmuri11'; font-weight: bold; font-display: swap; src: url('galmuri/dist/Galmuri11-Bold.woff2') format('woff2'); }
+@font-face { font-family: 'Galmuri14'; font-weight: normal; font-display: swap; src: url('galmuri/dist/Galmuri14.woff2') format('woff2'); }
