@@ -247,7 +247,7 @@ export const UIS = {
   // first minutes
   hintFight: '늑대 울음소리 — 마을이 습격당하고 있다! <b>좌클릭</b> 공격 · <b>우클릭</b> 막기 · <b>Space</b> 구르기',
   hintMove: '<b>WASD</b> 이동 · <b>Shift</b> 달리기 · <b>Ctrl</b> 웅크리기 · <b>E</b> 상호작용 · <b>Tab</b> 소지품 · <b>K</b> 숙련',
-  introBanner: ['애쉬포드', '해 질 녘'] as [string, string],
+  introBanner: ['애쉬포드', '늦은 오후'] as [string, string],
   backBanner: ['돌아왔다', '잿빛 왕관'] as [string, string],
   logo: 'OPEN REALM',
   pressAny: '아무 키나 눌러 시작',

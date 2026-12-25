@@ -61,7 +61,7 @@ export function createState(): GameState {
     spells: [...startingSpells],
     hotbar: ['firebolt', 'heal', null, null],
     hp: p.maxHp, mp: p.maxMp, sp: p.maxSp,
-    dayTime: 0.74, // dusk: the opening attack
+    dayTime: 0.6, // late afternoon: about two minutes of daylight for the opening fight and the village, then the sun goes down
     day: 1,
     weather: 'clear',
     weatherT: 240,
