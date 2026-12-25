@@ -1,30 +1,51 @@
 import { Game } from './game/game';
 import { audio } from './audio/audio';
 import { hasSave } from './game/persistence';
-import { STR } from './data/strings';
+import { STR, UIS } from './data/strings';
 import { STORY_INTRO, STORY_SKIP, TITLE_FOOT } from './data/story';
 import { TouchControls } from './ui/touch';
+import { glyph } from './ui/icons';
+import { logoCanvas } from './ui/art';
 
 const game = new Game();
 if (new URLSearchParams(location.search).has('touch')) game.input.isTouch = true;
-const touch = game.input.isTouch ? new TouchControls(game.input) : null;
+const touch = game.input.isTouch ? new TouchControls(game.input, game.ui.root, game.ui) : null;
 if (touch) document.body.classList.add('touch-mode');
 if (touch) setInterval(() => touch.show(game.mode === 'play' && !game.player?.dead), 250);
+
+/** The crown with its three broken shards, used over the logo. */
+const EMBLEM = `<div class="emblem"><span class="crown">${glyph('crown', { scale: 4 })}</span><span class="sh">${glyph('shard')}</span><span class="sh">${glyph('shard')}</span><span class="sh">${glyph('shard')}</span></div>`;
+
+/**
+ * Paints the logo into `box` once the pixel font has arrived. Until then (and if the font never comes)
+ * the box keeps its plain text, which the stylesheet sets in the same place and size.
+ */
+function paintLogo(box: HTMLElement, text: string, scale: number) {
+  const fonts = (document as Document & { fonts?: FontFaceSet }).fonts;
+  if (!fonts) return;
+  fonts.load("700 12px 'Galmuri11'", text).then(() => {
+    const c = logoCanvas(text, 'gold');
+    c.style.width = `${c.width * scale}px`; c.style.height = `${c.height * scale}px`;
+    box.textContent = ''; box.appendChild(c); box.classList.add('painted');
+  }, () => { /* keep the text */ });
+}
 
 function loadingScreen() {
   const el = document.createElement('div');
   el.className = 'loading';
-  el.innerHTML = `<div class="lt">OPEN REALM</div><div class="lb"><i style="width:0%"></i></div><div class="ll" style="margin-top:12px;font-size:13px;color:#8a7d66;letter-spacing:.2em"></div>`;
-  document.body.appendChild(el);
-  const bar = el.querySelector('i') as HTMLElement;
+  const tip = UIS.tips[Math.floor(Math.random() * UIS.tips.length)];
+  el.innerHTML = `${EMBLEM}<div class="logo small">${UIS.logo}</div><div class="ls">${STR.subtitle}</div><div class="lb"><i style="width:0"></i></div><div class="ll"></div><div class="ltip">${tip}</div>`;
+  game.ui.root.appendChild(el);
+  paintLogo(el.querySelector('.logo') as HTMLElement, UIS.logo, 3);
+  const bar = el.querySelector('.lb i') as HTMLElement;
   const label = el.querySelector('.ll') as HTMLElement;
   return {
     async progress(f: number, text: string) {
-      bar.style.width = `${Math.round(f * 100)}%`;
-      label.textContent = text;
+      bar.style.width = `${Math.round(Math.max(0, Math.min(1, f)) * 240)}px`;
+      label.textContent = text || UIS.loading;
       await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
     },
-    done() { el.style.opacity = '0'; setTimeout(() => el.remove(), 1000); },
+    done() { el.classList.add('leaving'); setTimeout(() => el.remove(), 700); },
   };
 }
 
@@ -33,24 +54,44 @@ function titleScreen() {
   audio.setMusic('title');
   const save = hasSave();
   const el = game.ui.screen('title-screen', `
-    <div class="logo">OPEN REALM</div>
-    <div class="sub">${STR.subtitle}</div>
-    <div class="orn"></div>
-    <div class="title-menu">
-      ${save ? `<div class="tm interactive" id="t-continue">${STR.continueGame}</div>` : ''}
-      <div class="tm interactive" id="t-new">${STR.newGame}</div>
-      <div class="tm interactive" id="t-settings">${STR.settings}</div>
+    <div class="tbox">
+      ${EMBLEM}
+      <div class="logo">${UIS.logo}</div>
+      <div class="sub"><i></i><span>${STR.subtitle}</span><i></i></div>
+      <div class="title-menu">
+        ${save ? `<div class="tm interactive" id="t-continue">${STR.continueGame}</div>` : ''}
+        <div class="tm interactive" id="t-new">${STR.newGame}</div>
+        <div class="tm interactive" id="t-settings">${STR.settings}</div>
+      </div>
     </div>
     <div class="title-foot">${TITLE_FOOT}</div>`);
+  paintLogo(el.querySelector('.logo') as HTMLElement, UIS.logo, game.ui.root.classList.contains('short') ? 3 : 4);
   const unlock = () => { void audio.unlock(); };
   el.addEventListener('pointerdown', unlock, { once: true });
   window.addEventListener('keydown', unlock, { once: true });
+
+  const items = Array.from(el.querySelectorAll<HTMLElement>('.tm'));
+  let sel = 0;
+  const mark = (i: number) => { sel = (i + items.length) % items.length; items.forEach((it, k) => it.classList.toggle('sel', k === sel)); };
+  mark(0);
+  items.forEach((it, k) => it.addEventListener('pointerenter', () => mark(k)));
+  // arrows and W/S move the choice, Enter takes it (only while the title itself is in front)
+  const onKey = (e: KeyboardEvent) => {
+    if (!el.isConnected) { window.removeEventListener('keydown', onKey); return; }
+    if (game.mode !== 'title' || document.querySelector('.modal')) return;
+    if (e.code === 'ArrowDown' || e.code === 'KeyS') { mark(sel + 1); audio.play('uiClick'); }
+    else if (e.code === 'ArrowUp' || e.code === 'KeyW') { mark(sel - 1); audio.play('uiClick'); }
+    else if (e.code === 'Enter' || e.code === 'NumpadEnter') items[sel].click();
+  };
+  window.addEventListener('keydown', onKey);
+
   const cont = el.querySelector('#t-continue') as HTMLElement | null;
   if (cont) cont.onclick = () => { unlock(); audio.play('uiClick'); if (game.continueGame()) { el.remove(); enterPlay(false); } else { game.ui.notify(STR.loadFailed, 'warn', 4); } };
   (el.querySelector('#t-new') as HTMLElement).onclick = () => {
     unlock(); audio.play('uiClick');
-    if (save && !confirm('저장된 여정이 지워집니다. 새로 시작할까요?')) return;
-    el.remove(); story();
+    const begin = () => { el.remove(); story(); };
+    if (save) game.ui.confirm(UIS.confirmNew, UIS.confirmYes, UIS.confirmNo, () => { audio.play('uiClick'); begin(); }, () => audio.play('uiClick'));
+    else begin();
   };
   (el.querySelector('#t-settings') as HTMLElement).onclick = () => {
     unlock(); audio.play('uiClick');
@@ -63,15 +104,14 @@ function titleScreen() {
 function story() {
   game.mode = 'story';
   const el = game.ui.screen('story-screen', `<div class="story">${STORY_INTRO.map((p, i) => `<p style="animation-delay:${i * 2.2}s">${p}</p>`).join('')}</div><div class="click-hint">${STORY_SKIP}</div>`);
-  el.style.background = 'rgba(0,0,0,.78)';
-  el.classList.add('interactive'); // #ui is pointer-events:none by default; the story must take clicks/taps
+  el.classList.add('interactive'); // the interface root lets clicks through by default; the story must take clicks and taps
   let done = false;
   const minT = performance.now() + 1200;
   const go = () => {
     if (done || performance.now() < minT) return;
     done = true;
     window.removeEventListener('keydown', go);
-    el.style.transition = 'opacity 1.2s'; el.style.opacity = '0';
+    el.classList.add('leaving');
     setTimeout(() => el.remove(), 1200);
     game.newGame();
     enterPlay(true);
@@ -85,15 +125,15 @@ function enterPlay(fresh: boolean) {
   game.ui.showHud(true);
   game.input.requestLock();
   if (fresh) {
-    setTimeout(() => game.ui.banner('애쉬포드', '해 질 녘'), 600);
+    setTimeout(() => game.ui.banner(UIS.introBanner[0], UIS.introBanner[1]), 600);
     if (game.input.isTouch) {
-      setTimeout(() => game.ui.notify('늑대 울음소리 — 마을이 습격당하고 있다! <b>⚔</b> 공격 · <b>🛡</b> 막기 · <b>⤾</b> 구르기', 'quest', 8), 1800);
+      setTimeout(() => game.ui.notify(UIS.touchHint, 'quest', 8), 1800);
     } else {
-      setTimeout(() => game.ui.notify('늑대 울음소리 — 마을이 습격당하고 있다! <b>좌클릭</b> 공격 · <b>우클릭</b> 막기 · <b>Space</b> 구르기', 'quest', 8), 1800);
-      setTimeout(() => game.ui.notify('<b>WASD</b> 이동 · <b>Shift</b> 달리기 · <b>Ctrl</b> 웅크리기 · <b>E</b> 상호작용 · <b>Tab</b> 소지품 · <b>K</b> 숙련', '', 9), 4000);
+      setTimeout(() => game.ui.notify(UIS.hintFight, 'quest', 8), 1800);
+      setTimeout(() => game.ui.notify(UIS.hintMove, '', 9), 4000);
     }
   } else {
-    game.ui.banner('돌아왔다', '잿빛 왕관');
+    game.ui.banner(UIS.backBanner[0], UIS.backBanner[1]);
   }
 }
 
@@ -107,6 +147,12 @@ function enterPlay(fresh: boolean) {
     titleScreen();
   } catch (err) {
     console.error(err);
-    document.body.insertAdjacentHTML('beforeend', `<div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#d9c9a3;background:#000;font-size:18px;text-align:center;padding:40px">세계를 불러오지 못했다.<br><small style="opacity:.6">${String((err as Error)?.message ?? err)}</small><br><small style="opacity:.6">WebGL을 지원하는 최신 브라우저가 필요합니다.</small></div>`);
+    const box = document.createElement('div');
+    box.className = 'fatal';
+    const msg = document.createElement('small');
+    msg.textContent = String((err as Error)?.message ?? err);
+    box.innerHTML = `<div class="ft">${UIS.fatal}</div><div class="fh">${UIS.fatalHint}</div>`;
+    box.insertBefore(msg, box.lastChild);
+    document.body.appendChild(box);
   }
 })();
