@@ -33,6 +33,37 @@ export const SPAWNS: SpawnPoint[] = [
   // castle approach
   P('ca1', -30, -330, 'hollowWolf', 3, { levelBonus: 3 }), P('ca2', 40, -420, 'skeleton', 3, { levelBonus: 3 }), P('ca3', -50, -440, 'skeleton', 2, { levelBonus: 3, night: 'only' }),
   P('ca4', 60, -300, 'hollowWolf', 2, { levelBonus: 2 }),
+  // ---- what keeps the old places (each stands a little off the place itself; kinds the data does not
+  // know yet are skipped by the spawner, so this list may name monsters before their rules land)
+  // meadow and the king's road
+  P('poi_gallows', 66, -62, 'ghoul', 1, { night: 'only', radius: 5 }),
+  P('poi_burnt_farm', 226, 196, 'ghoul', 2, { night: 'only', radius: 6 }),
+  P('poi_crow_field', -138, -246, 'boneHound', 3, { radius: 10 }), P('poi_crow_field_n', -162, -224, 'skeletonArcher', 2, { night: 'only', radius: 6 }),
+  P('poi_wagon', -186, 16, 'graveSpider', 2, { radius: 5 }),
+  // wolfwood
+  P('poi_spider_cave', -596, 126, 'graveSpider', 4, { radius: 8, respawn: 420 }), P('poi_spider_cave_b', -612, 104, 'caveBat', 3, { radius: 6 }),
+  P('poi_moss_barrow', -326, 14, 'graveSpider', 2, { radius: 5 }),
+  P('poi_hunter_camp', -502, 222, 'graveSpider', 2, { radius: 5 }),
+  P('poi_forest_chapel', -422, 262, 'caveBat', 3, { radius: 6 }), P('poi_forest_chapel_n', -440, 242, 'wraith', 1, { night: 'only', radius: 4 }),
+  P('poi_moon_stones', -382, 128, 'wraith', 1, { night: 'only', radius: 4 }),
+  P('poi_shepherd_stones', -428, -168, 'cultist', 2, { night: 'only', radius: 5, levelBonus: 1 }),
+  P('poi_wind_barrow', -480, -430, 'caveBat', 4, { radius: 7, levelBonus: 1 }),
+  // mirefen
+  P('poi_plague_pit', 396, 176, 'ghoul', 3, { radius: 7 }), P('poi_plague_cart', 316, 240, 'bogLurker', 2, { radius: 6 }),
+  P('poi_sunken_door', 404, 36, 'bogLurker', 2, { radius: 7 }), P('poi_sunken_door_n', 426, 14, 'ghoul', 2, { night: 'only', radius: 6, levelBonus: 1 }),
+  P('poi_drowned_barrow', 342, 62, 'bogLurker', 2, { radius: 6 }),
+  P('bog_lurk1', 455, 165, 'bogLurker', 2, { radius: 9 }), P('bog_lurk2', 500, 95, 'bogLurker', 3, { radius: 10, levelBonus: 1 }),
+  P('poi_knight_grave', 594, -108, 'ghoul', 2, { radius: 6, levelBonus: 1 }), P('poi_knight_grave_n', 612, -128, 'wraith', 1, { night: 'only', radius: 4, levelBonus: 1 }),
+  // frosthelm
+  P('poi_beacon', 262, -362, 'skeletonArcher', 2, { radius: 5, levelBonus: 1 }),
+  P('poi_frost_barrow', 258, -441, 'wraith', 1, { night: 'only', radius: 4, levelBonus: 2 }),
+  P('poi_frost_tomb', 342, -486, 'skeletonChampion', 1, { radius: 4, levelBonus: 1, mixed: ['skeletonChampion', 'skeletonArcher', 'skeletonArcher'] }),
+  // the king's land
+  P('poi_deserter_camp', 129, -374, 'skeletonChampion', 1, { radius: 6, levelBonus: 1, mixed: ['skeletonChampion', 'skeleton', 'skeleton'] }),
+  P('poi_queen_statue', -108, -460, 'cultist', 2, { radius: 5, levelBonus: 2 }),
+  P('poi_bell_tower', 176, -546, 'cultist', 3, { radius: 6, levelBonus: 2, mixed: ['cultist', 'cultist', 'skeletonChampion'] }),
+  P('poi_hound_barrow', -124, -578, 'boneHound', 4, { radius: 8, levelBonus: 2 }),
+  P('ca5', 10, -380, 'cultist', 2, { radius: 6, levelBonus: 2 }),
 ];
 
 export interface BossSpawn { id: string; enemy: string; x: number; z: number; tag: string; parley?: string; shard?: 1 | 2 | 3 }

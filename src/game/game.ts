@@ -865,6 +865,7 @@ export class Game {
           const a = (i / count) * Math.PI * 2 + Math.random();
           const r = Math.random() * sp.radius;
           const id = sp.mixed ? sp.mixed[i] : sp.enemy;
+          if (!ENEMIES[id]) continue; // a kind the data does not know (yet)
           const e = this.spawnEnemy(id, sp.x + Math.cos(a) * r, sp.z + Math.sin(a) * r, sp.levelBonus ?? 0, sp.tag ?? sp.id);
           s.alive.push(e);
           (e as any).spawnId = sp.id;

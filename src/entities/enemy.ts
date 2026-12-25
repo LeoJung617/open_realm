@@ -12,6 +12,7 @@ export type AIState = 'idle' | 'wander' | 'alert' | 'chase' | 'attack' | 'flee' 
 export type AttackKind = 'melee' | 'heavy' | 'ranged' | 'slam' | 'pounce' | 'bolt' | 'volley';
 
 let ENEMY_UID = 1;
+const FOUR_LEGGED = new Set<string>(['spider', 'bat', 'lurker', 'hound']);
 
 export class Enemy {
   id = ENEMY_UID++;
@@ -93,6 +94,12 @@ export class Enemy {
       case 'witch': this.human = createHumanoid({ robe: true, tunic: 0x2f3a24, helmet: 'hood', hairStyle: 'long', hair: 0x8a8a7a, skin: 0x9aa58a, glowEyes: 0x7aff6a, scale: s }); this.human.setWeapon('staff', 0x3a2a1a); break;
       case 'knight': this.human = createHumanoid({ armor: 'plate', helmet: 'helm', cape: 0x241a30, tunic: 0x2a2a34, glowEyes: 0xa060ff, scale: s, bulk: 1.2 }); this.human.setWeapon('greatsword', 0x9090a0); break;
       case 'king': this.human = createHumanoid({ armor: 'plate', helmet: 'crown', cape: 0x3a1050, tunic: 0x1a1020, glowEyes: 0xb070ff, skin: 0x8a8090, scale: s, bulk: 1.3, beard: true, hair: 0xbababa }); this.human.setWeapon('greatsword', 0x504060); break;
+    }
+    if (!this.human && !this.beast) {
+      // a kind whose own body is not made yet: a stand-in, so the game never stops on it
+      const kind: string = def.model;
+      if (FOUR_LEGGED.has(kind)) this.beast = createWolf({ hollow: true, glowEyes: 0xff5a3a, scale: s * (kind === 'bat' ? 0.6 : 1) });
+      else { this.human = createHumanoid({ skeleton: true, glowEyes: kind === 'wraith' ? 0x9fe8ff : 0xb070ff, scale: s }); if (def.ranged) this.human.setWeapon(kind === 'skeletonArcher' ? 'bow' : 'staff', 0x4a4a52); else this.human.setWeapon('sword', 0x7a7a70); }
     }
     const rig = (this.human?.root ?? this.beast!.root);
     this.root.add(rig);
