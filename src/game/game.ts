@@ -16,7 +16,8 @@ import { Dungeons } from './dungeon';
 import { Exploring } from './explore';
 import { createCryptKit } from '../models/cryptkit';
 import { relicStats } from '../logic/secrets';
-import { AIL_TEXT, AIL_NAMES } from '../data/barks';
+import { AIL_TEXT, AIL_NAMES, ELITE_TEXT, SPLIT_TEXT } from '../data/barks';
+import { rollElite, splitStats, elitesById } from '../logic/elites';
 import type { Touch } from './combat';
 import { SHRINES } from '../data/secrets';
 import { gainSurveyXp, SURVEY_NAME, SURVEY_XP } from '../logic/survey';
@@ -52,6 +53,9 @@ import { LightPool } from '../world/lightpool';
 export type Mode = 'loading' | 'title' | 'story' | 'play' | 'dialogue' | 'menu' | 'shop' | 'reader' | 'dead' | 'ending';
 
 const DAY_SECONDS = 720; // 12 real minutes per in-game day
+
+/** Spawn tags that never rise with a name. */
+const NO_ELITE_TAGS = new Set(['summon', 'opening', 'split', 'den_pup']);
 
 export class Game {
   engine: Engine;
@@ -116,7 +120,7 @@ export class Game {
     this.ui = new UI();
     (window as any).__game = this;
     (window as any).__engine = this.engine;
-    (window as any).__debug = { queryNear, makeItem, generateItem, rollLoot, HABITS, ENEMIES };
+    (window as any).__debug = { queryNear, makeItem, generateItem, rollLoot, HABITS, ENEMIES, elitesById };
   }
 
   // ===================================================================== setup
@@ -499,6 +503,8 @@ export class Game {
     return e;
   }
 
+  private eliteTold = false;
+
   spawnEnemy(id: string, x: number, z: number, levelBonus = 0, tag = ''): Enemy {
     const def = ENEMIES[id];
     const e = new Enemy(def, x, z, levelBonus);
@@ -513,9 +519,30 @@ export class Game {
       if (o.name === 'fur-shells') { o.visible = shells; return; }
       if (def.boss) o.castShadow = true;
     });
+    // some rise with a name: never bosses, harmless animals, summoned things, or the first wolves on the road
+    if (!NO_ELITE_TAGS.has(tag) && e.hostile) {
+      const mods = rollElite(this.rng, { level: e.level, night: this.isNight(), dungeon: x > 1500, boss: !!def.boss, passive: !!def.passive });
+      if (mods.length) e.makeElite(mods);
+    }
     this.enemies.push(e);
     this.engine.scene.add(e.root);
     return e;
+  }
+
+  /** A splitting elite falls apart into lesser ones of its own kind: weaker, quicker, and with nothing in their pockets. */
+  splitElite(e: Enemy) {
+    const st = splitStats({ hp: e.def.hp * (1 + (e.level - e.def.level) * 0.18), damage: 1, speed: 1 });
+    for (let i = 0; i < e.eliteSplit; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const m = this.spawnEnemy(e.def.id, e.pos.x + Math.cos(a) * 1.1, e.pos.z + Math.sin(a) * 1.1, e.level - e.def.level, 'split');
+      m.maxHp = m.hp = st.hp; m.eliteDamage = st.damage; m.eliteSpeed = st.speed;
+      m.root.scale.multiplyScalar(0.72);
+      m.lootDropped = true;
+      m.awareness = 1; m.hidden = false;
+      this.dungeons.adopt(m);
+      this.fx.burst(m.pos.x, m.pos.y + 0.5, m.pos.z, e.elite[0]?.color ?? 0x8fd66a, 12, 3, 0.2, 0.5);
+    }
+    this.ui.notify(SPLIT_TEXT, 'warn', 3);
   }
 
   spawnOpeningWolves() {
@@ -976,7 +1003,7 @@ export class Game {
     const reg = regionAt(p.x, p.z);
     const inside = this.dungeons.inside;
     const regionName = inside ? inside.name : ({ meadow: '발드렌 평원', village: '애쉬포드', forest: '늑대숲', bog: '잿빛 늪', snow: '서리봉', castle: '발드렌 왕성' } as Record<string, string>)[reg];
-    const enemies = this.enemies.filter((e) => e.alive && e.hostile && (e.awareness > 0.3 || e.sensedT > 0) && e.pos.distanceTo(p) < 50).map((e) => ({ x: e.pos.x, z: e.pos.z }));
+    const enemies = this.enemies.filter((e) => e.alive && e.hostile && (e.awareness > 0.3 || e.sensedT > 0) && e.pos.distanceTo(p) < 50).map((e) => ({ x: e.pos.x, z: e.pos.z, elite: e.elite.length > 0 }));
     let boss: { name: string; frac: number } | null = null;
     const bt = this.bossTarget;
     if (bt && bt.alive && bt.hostile && bt.pos.distanceTo(p) < 60) boss = { name: `${bt.def.name}${bt.def.title ? ' — ' + bt.def.title : ''}`, frac: bt.hp / bt.maxHp };
@@ -1007,7 +1034,8 @@ export class Game {
       if (e.def.passive && e.hp >= e.maxHp) continue;
       v.set(e.pos.x, e.pos.y + e.height + 0.5, e.pos.z).project(cam);
       if (v.z > 1) continue;
-      this.ui.hpBar((v.x * 0.5 + 0.5) * W, (-v.y * 0.5 + 0.5) * H, e.hp / e.maxHp, e.def.name, e.hostile ? e.awareness : 0, e.level);
+      this.ui.hpBar((v.x * 0.5 + 0.5) * W, (-v.y * 0.5 + 0.5) * H, e.hp / e.maxHp, e.def.name, e.hostile ? e.awareness : 0, e.level, e.epithet || undefined);
+      if (e.epithet && !this.eliteTold && d < 18) { this.eliteTold = true; this.ui.notify(ELITE_TEXT, 'info', 7); }
     }
     for (const n of this.npcs) {
       const d = n.pos.distanceTo(p);

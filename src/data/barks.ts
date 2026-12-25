@@ -91,3 +91,7 @@ export const EXPLORE_TEXT = {
   senseNothing: '아무 기척도 없다.',
   senseDanger: '붉게 뜬 자리 밑에서 무언가 웅크리고 있다.',
 };
+
+/** The first time a named monster is seen. */
+export const ELITE_TEXT = '이름 붙은 것이다. 제 무리보다 사납지만, 쓰러뜨리면 더 좋은 것을 남긴다.';
+export const SPLIT_TEXT = '갈라져 다시 일어난다!';

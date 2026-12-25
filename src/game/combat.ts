@@ -7,7 +7,7 @@ import { XP_REWARDS } from '../logic/progression';
 import { spellCost, spellDamage, healAmount } from '../logic/spells';
 import { SPELLS } from '../data/spells';
 import { findItem, equip } from '../logic/inventory';
-import { rollLoot } from '../logic/items';
+import { rollLoot, generateItem } from '../logic/items';
 import { groundHeight } from '../logic/world';
 import { audio } from '../audio/audio';
 import { queryNear } from './collision';
@@ -111,6 +111,8 @@ export class Combat {
     if (o.element === 'frost') resist = e.def.resist?.frost ?? 0;
     // things with no flesh give way to steel and arrows less than to spells
     if (!o.element) resist = e.def.resist?.physical ?? 0;
+    // a named one shrugs off a share of every wound, on top of what its kind does
+    if (e.eliteResist) resist = 1 - (1 - resist) * (1 - e.eliteResist);
     const daggerBonus = g.stats.weapon === 'dagger' ? 1.5 : 1;
     const uniqueSneak = g.stats.uniques.includes('sneakDouble') ? 2 : 1;
     const r = computeDamage({
@@ -172,15 +174,18 @@ export class Combat {
     e.hitFlash = Math.max(e.hitFlash, 0.2);
     this.hitstop(e.isBoss ? 0.28 : 0.1);
     g.cam.addShake(e.isBoss ? 0.9 : 0.3);
-    g.gainXp(skill as any, XP_REWARDS.kill ?? 10);
+    g.gainXp(skill as any, Math.round((XP_REWARDS.kill ?? 10) * e.eliteXp));
     if (g.stats.uniques.includes('killMana')) g.state.mp = Math.min(g.maxMp, g.state.mp + 15);
     audio.play(e.def.model.includes('olf') ? 'wolfYelp' : e.human ? 'humanDeath' : e.def.model === 'troll' ? 'trollRoar' : 'wolfYelp', { volume: 0.8 });
     if (!e.lootDropped) {
       e.lootDropped = true;
       const items = rollLoot(g.rng, e.def.lootTable, e.level);
-      g.pickups.drop(e.pos.x, e.pos.z, items, e.def.boss ? 'boss' : 'normal');
+      // a named one always leaves one piece of gear, and a better one than its kin would
+      if (e.eliteLoot > 0) items.push(generateItem(g.rng, { level: e.level, rarityBoost: e.eliteLoot }));
+      g.pickups.drop(e.pos.x, e.pos.z, items, e.def.boss ? 'boss' : e.elite.length ? 'chest' : 'normal');
     }
     g.onEnemyKilled(e);
+    if (e.eliteSplit > 0) g.splitElite(e);
     questApi.onKill(g, e);
     if (e.isBoss && g.bossTarget === e) { setTimeout(() => { if (g.bossTarget === e) g.bossTarget = null; }, 2500); }
   }

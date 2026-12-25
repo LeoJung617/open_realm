@@ -261,6 +261,9 @@ export class Dungeons {
     g.player.vel.set(0, 0, 0);
   }
 
+  /** One more for this place's count (a split elite's halves), so it leaves with the rest. */
+  adopt(e: Enemy) { if (this.inside) this.mobs.push(e); }
+
   private spawn(s: Site) {
     const g = this.g;
     this.mobs = [];

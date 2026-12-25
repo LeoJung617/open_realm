@@ -3,6 +3,7 @@ import { createHumanoid, type HumanoidRig, type HumanAction } from '../models/hu
 import { createWolf, createDeer, createBoar, createTroll, type BeastRig, type BeastAction } from '../models/creatures';
 import type { EnemyDef } from '../data/enemies';
 import type { EliteMod } from '../data/elites';
+import { eliteStats, eliteEpithet, eliteXpMult, eliteLootBoost, eliteResist, eliteSplit, eliteColor } from '../logic/elites';
 import { groundHeight, isWalkable } from '../logic/world';
 import { resolveCircle } from '../game/collision';
 import { lerpAngle } from './player';
@@ -68,6 +69,15 @@ export class Enemy {
   retreatT = 0;
   /** 정예 수식어: named twists on this one (empty for ordinary monsters) */
   elite: EliteMod[] = [];
+  /** the names above its bar ('불타는 · 재빠른'); empty for an ordinary one */
+  epithet = '';
+  eliteSpeed = 1;
+  eliteDamage = 1;
+  eliteResist = 0;
+  eliteXp = 1;
+  eliteLoot = 0;
+  eliteSplit = 0;
+  private aura: THREE.Mesh | null = null;
   /** white blink when struck, ash when dead */
   bodyFx = new BodyFx(this.root);
   private animAction: string = 'idle';
@@ -138,12 +148,32 @@ export class Enemy {
     if (this.frozen > 0) m = 0;
     const ph = this.def.phases?.[this.phase - 1];
     if (ph) m *= ph.speedMult;
-    return m;
+    return m * this.eliteSpeed;
   }
 
   damageMult() {
     const ph = this.def.phases?.[this.phase - 1];
-    return ph ? ph.damageMult : 1;
+    return (ph ? ph.damageMult : 1) * this.eliteDamage;
+  }
+
+  /** Give this one its names: harder, faster, a ring of its colour on the ground, and a little larger than its kin. */
+  makeElite(mods: EliteMod[]) {
+    if (!mods.length || this.elite.length) return;
+    this.elite = mods;
+    // damage and speed go in as 100 so the rule's rounding keeps two places
+    const st = eliteStats({ hp: this.maxHp, damage: 100, speed: 100 }, mods);
+    this.maxHp = Math.round(st.hp); this.hp = this.maxHp;
+    this.eliteDamage = st.damage / 100; this.eliteSpeed = st.speed / 100;
+    this.eliteResist = eliteResist(mods); this.eliteXp = eliteXpMult(mods);
+    this.eliteLoot = eliteLootBoost(mods); this.eliteSplit = eliteSplit(mods);
+    this.epithet = eliteEpithet(mods);
+    this.root.scale.multiplyScalar(1.12);
+    const col = eliteColor(mods) ?? 0xffd34f;
+    const r = Math.max(0.6, this.radius * 1.5);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(r * 0.78, r, 8),
+      new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.07; ring.name = 'elite-aura';
+    this.root.add(ring); this.aura = ring;
   }
 
   /** Move toward a point with collision and walkability. */
@@ -175,6 +205,11 @@ export class Enemy {
   }
 
   animate(dt: number) {
+    if (this.aura) {
+      this.aura.visible = this.alive && !this.hidden;
+      this.aura.rotation.z += dt * 0.8;
+      (this.aura.material as THREE.MeshBasicMaterial).opacity = 0.45 + 0.2 * Math.sin(performance.now() * 0.004);
+    }
     const speed = Math.hypot(this.vel.x, this.vel.z);
     let action = 'idle';
     let t = 0;
