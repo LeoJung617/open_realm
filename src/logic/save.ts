@@ -31,7 +31,27 @@ export interface SaveData {
   /** last campfire rested at (respawn point), optional */
   lastCamp?: string;
   savedAt?: number;
+  // ── exploration & secrets (R-18..R-20). All optional: saves written before them still load. ──
+  /** fog-of-war grid, one 0/1 per cell (logic/explore.ts). The loader checks the length against its own grid. */
+  explored?: number[];
+  /** relic ids found */
+  relics?: string[];
+  /** dig site ids already dug */
+  dug?: string[];
+  /** one-time finds: 'stone:<id>', 'shrine:<id>', 'site:<id>', 'poi:<id>', 'map:<id>' */
+  secrets?: string[];
+  /** shrine boon ids taken */
+  boons?: string[];
+  /** kills per enemy id (bestiary) */
+  kills?: Record<string, number>;
+  /** dungeon the wanderer is inside, null = on the surface */
+  dungeon?: string | null;
+  /** dungeons whose end room has been looted */
+  dungeonsCleared?: string[];
 }
+
+/** Most cells a saved fog grid may have (the game uses 48 x 48); anything larger is treated as corrupt. */
+export const MAX_EXPLORED_CELLS = 128 * 128;
 
 export function newSaveData(): SaveData {
   return {
@@ -73,7 +93,10 @@ const progressV: V = x => shape({
   charLevel: x2 => num(x2) && (x2 as number) >= 1, charXp: nonNeg, perkPoints: nonNeg, attrPoints: nonNeg,
   perks: strArr, maxHp: nonNeg, maxMp: nonNeg, maxSp: nonNeg,
   skills: s => isObj(s) && SKILL_IDS.every(id => skillV(s[id])),
+  // 탐사: the eighth skill lives beside the seven (logic/survey.ts); absent in saves made before it
+  survey: opt(skillV),
 })(x);
+const bitArr: V = x => Array.isArray(x) && x.length <= MAX_EXPLORED_CELLS && x.every(v => v === 0 || v === 1);
 
 const affixV = shape({ id: str, value: num, text: str });
 const itemV: V = shape({
@@ -108,6 +131,11 @@ const saveV: V = shape({
   spells: strArr,
   lastCamp: opt(str),
   savedAt: opt(num),
+  explored: opt(bitArr),
+  relics: opt(strArr), dug: opt(strArr), secrets: opt(strArr), boons: opt(strArr),
+  kills: opt(recordOf(nonNeg)),
+  dungeon: x => x === undefined || x === null || str(x),
+  dungeonsCleared: opt(strArr),
 });
 
 /** Parse and validate. Returns null for anything malformed (wrong version, wrong types, NaN/Infinity, missing fields). */
