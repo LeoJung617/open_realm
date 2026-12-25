@@ -16,6 +16,8 @@ import { Dungeons } from './dungeon';
 import { Exploring } from './explore';
 import { createCryptKit } from '../models/cryptkit';
 import { relicStats } from '../logic/secrets';
+import { AIL_TEXT, AIL_NAMES } from '../data/barks';
+import type { Touch } from './combat';
 import { SHRINES } from '../data/secrets';
 import { gainSurveyXp, SURVEY_NAME, SURVEY_XP } from '../logic/survey';
 import { RELIC_MAP, type RelicMods } from '../data/relics';
@@ -36,7 +38,7 @@ import { SPELLS } from '../data/spells';
 import { ENEMIES } from '../data/enemies';
 import { SPAWNS, BOSSES, type SpawnPoint } from './spawns';
 import { Combat } from './combat';
-import { updateAI } from './ai';
+import { updateAI, HABITS } from './ai';
 import { Interactions } from './interact';
 import { FireSystem } from './fire';
 import { Pickups } from './pickups';
@@ -114,7 +116,7 @@ export class Game {
     this.ui = new UI();
     (window as any).__game = this;
     (window as any).__engine = this.engine;
-    (window as any).__debug = { queryNear, makeItem, generateItem, rollLoot };
+    (window as any).__debug = { queryNear, makeItem, generateItem, rollLoot, HABITS, ENEMIES };
   }
 
   // ===================================================================== setup
@@ -197,7 +199,8 @@ export class Game {
     this.player.rollBonus = Math.max(0, rl.rollIFrames);
     const w = this.stats.weapon;
     this.player.weaponMode = w === 'bow' ? 'bow' : w === 'staff' ? 'staff' : 'melee';
-    this.player.speedMult = 1 + (this.stats.moveSpeed ?? 0) / 100;
+    this.baseSpeed = 1 + (this.stats.moveSpeed ?? 0) / 100;
+    this.player.speedMult = this.baseSpeed;
     // visuals
     const inv = this.state.inventory;
     const wItem = inv.equipped.weapon ? findItem(inv, inv.equipped.weapon) : null;
@@ -338,17 +341,64 @@ export class Game {
     return true;
   }
 
-  /** The shrine boons the wanderer carries, as small icons over the belt (built again only when one is taken). */
+  /** What clings to the wanderer and what the shrines gave, as small icons over the belt (built again only when the set changes). */
   private buffList: { icon: string; label: string }[] = [];
   private buffKey = '';
   private boonBuffs() {
-    const key = this.state.boons.join(',');
+    const a = this.ail;
+    const key = this.state.boons.join(',') + '|' + (a.burn > 0 ? 'b' : '') + (a.chill > 0 ? 'c' : '') + (a.web > 0 ? 'w' : '');
     if (key !== this.buffKey) {
       this.buffKey = key;
       const all = SHRINES.flatMap((sh) => sh.boons);
       this.buffList = this.state.boons.map((id) => { const b = all.find((x) => x.id === id); return { icon: 'poi_shrine', label: b ? `${b.name} — ${b.desc}` : id }; });
+      if (a.burn > 0) this.buffList.push({ icon: 'fire', label: AIL_NAMES.burn });
+      if (a.chill > 0) this.buffList.push({ icon: 'frost', label: AIL_NAMES.chill });
+      if (a.web > 0) this.buffList.push({ icon: 'chain', label: AIL_NAMES.web });
     }
     return this.buffList;
+  }
+
+  /** seconds left of what clings to the wanderer */
+  ail = { burn: 0, chill: 0, web: 0 };
+  private ailTold: Record<string, boolean> = {};
+  private baseSpeed = 1;
+  /** A blow or a bolt leaves something behind (see Touch). `dealt`: the wound it came with. */
+  afflict(kind: Touch, dealt = 0, source?: Enemy) {
+    const a = this.ail, p = this.player.pos;
+    switch (kind) {
+      case 'burn': a.burn = Math.max(a.burn, this.weatherFx.rain > 0.5 ? 1.6 : 3.2); break;
+      case 'chill': a.chill = Math.max(a.chill, 3); break;
+      case 'web': a.web = Math.max(a.web, 2.4); break;
+      case 'shock':
+        this.state.sp = Math.max(0, this.state.sp - 18);
+        this.state.mp = Math.max(0, this.state.mp - 10);
+        this.fx.burst(p.x, p.y + 1.1, p.z, 0xb070ff, 14, 3.5, 0.2, 0.4);
+        break;
+      case 'leech':
+        if (source?.alive) {
+          source.hp = Math.min(source.maxHp, source.hp + dealt * 0.6);
+          this.fx.burst(source.pos.x, source.pos.y + source.height * 0.6, source.pos.z, 0xc01830, 10, 2, 0.2, 0.6);
+        }
+        return;
+    }
+    if (!this.ailTold[kind]) { this.ailTold[kind] = true; this.ui.notify(AIL_TEXT[kind], 'warn', 6); }
+  }
+  private updateAilments(dt: number) {
+    const a = this.ail, pl = this.player, p = pl.pos;
+    if (pl.dead) a.burn = a.chill = a.web = 0;
+    // rolling smothers flames and tears webbing; water puts fire out
+    if (pl.action === 'roll' && (a.burn > 0 || a.web > 0)) { a.burn = 0; a.web = 0; this.fx.dust(p.x, p.y + 0.2, p.z, 8); }
+    if (pl.inWater) a.burn = 0;
+    if (a.burn > 0) {
+      a.burn -= dt;
+      this.state.hp -= Math.max(2, this.maxHp * 0.025) * dt;
+      this.inCombat = Math.max(this.inCombat, 2);
+      if (Math.random() < dt * 22) this.fx.fire(p.x + (Math.random() - 0.5) * 0.5, p.y + 0.4 + Math.random() * 1.0, p.z + (Math.random() - 0.5) * 0.5, 0.5);
+      if (this.state.hp <= 0) { this.state.hp = 0; a.burn = 0; this.onPlayerDeath(); }
+    }
+    if (a.chill > 0) { a.chill -= dt; if (Math.random() < dt * 9) this.fx.trail(p.x, p.y + Math.random() * 1.6, p.z, 0xbfefff, 0.25); }
+    if (a.web > 0) { a.web -= dt; if (Math.random() < dt * 7) this.fx.trail(p.x + (Math.random() - 0.5) * 0.6, p.y + Math.random() * 1.2, p.z + (Math.random() - 0.5) * 0.6, 0xe8e8e0, 0.18); }
+    pl.speedMult = this.baseSpeed * (a.web > 0 ? 0.45 : 1) * (a.chill > 0 ? 0.7 : 1);
   }
 
   flag(f: string) { return !!this.state.flags[f]; }
@@ -453,6 +503,9 @@ export class Game {
     const def = ENEMIES[id];
     const e = new Enemy(def, x, z, levelBonus);
     e.tag = tag;
+    const habit = HABITS[def.model];
+    if (habit?.lurk) e.hidden = true;
+    if (habit?.poise) e.staggerResist = Math.max(e.staggerResist, habit.poise);
     const shells = this.settings.quality !== 'low';
     e.root.traverse((o) => {
       if (!(o as THREE.Mesh).isMesh) return;
@@ -774,7 +827,8 @@ export class Game {
     const p = this.player;
     // stamina
     const using = p.sprinting || p.blocking || p.action === 'roll' || p.busy;
-    if (!using) st.sp = Math.min(this.maxSp, st.sp + STAMINA_REGEN * dt);
+    if (!using) st.sp = Math.min(this.maxSp, st.sp + STAMINA_REGEN * (this.ail.chill > 0 ? 0.5 : 1) * dt);
+    this.updateAilments(dt);
     if (p.sprinting) {
       st.sp -= staminaCost('sprint') * this.mods.sprintCostMult * dt;
       this.gainXp('athletics', 0.9 * dt);

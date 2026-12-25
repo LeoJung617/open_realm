@@ -4,21 +4,120 @@ import type { Enemy } from '../entities/enemy';
 import { detectionRange, updateAwareness } from '../logic/stealth';
 import { segmentBlocked } from './collision';
 import { audio } from '../audio/audio';
-import { groundHeight } from '../logic/world';
+import { groundHeight, isWalkable } from '../logic/world';
+import { resolveCircle } from './collision';
+import type { Touch } from './combat';
+import type { AttackKind } from '../entities/enemy';
+import type { SfxName } from '../audio/types';
+import { LURK_TEXT } from '../data/barks';
 
 const tmp = new THREE.Vector3();
+
+/**
+ * How a kind of monster fights beyond walking up and swinging. Keyed by model; a kind without an entry
+ * keeps the plain rules. Each habit asks something different of the player: roll out of a web, strike a
+ * wraith twice before it slips away, catch a bat on its way in, watch the water.
+ */
+export interface Habit {
+  /** the next attack, given the distance and a roll of the dice (`ranged`: it fights from afar) */
+  pick?: (dist: number, r: number, ranged: boolean) => AttackKind;
+  /** its cry when it notices the wanderer */
+  cry?: SfxName;
+  /** what its blows leave on the wanderer, and what its bolts leave */
+  touch?: Touch; boltTouch?: Touch;
+  bolt?: 'bolt' | 'darkBolt' | 'ghostBolt';
+  /** seconds it wheels away after each strike (hit and run) */
+  retreat?: number;
+  /** metres it weaves from side to side while closing in */
+  flutter?: number;
+  /** struck, it vanishes and stands somewhere else; seconds before it can do so again */
+  blink?: number;
+  /** lies unseen until the wanderer is within this many metres */
+  lurk?: number;
+  /** how hard it is to stagger, 0..1 */
+  poise?: number;
+}
+const leap = (d: number, r: number): AttackKind => (d > 3 && r < 0.5 ? 'pounce' : 'melee');
+export const HABITS: Record<string, Habit> = {
+  ghoul: { pick: (d, r) => (d > 3 && r < 0.55 ? 'pounce' : r < 0.15 ? 'heavy' : 'melee'), cry: 'ghoulSnarl' },
+  wraith: { pick: (_d, r, far) => (!far ? 'melee' : r < 0.25 ? 'volley' : 'bolt'), cry: 'wraithWail', touch: 'chill', boltTouch: 'chill', bolt: 'ghostBolt', blink: 5 },
+  cultist: { pick: (d, r, far) => (!far ? (r < 0.3 ? 'slam' : 'melee') : d < 5 && r < 0.45 ? 'slam' : r < 0.3 ? 'volley' : 'bolt'), bolt: 'darkBolt', boltTouch: 'shock' },
+  guardian: { pick: (_d, r) => (r < 0.3 ? 'slam' : r < 0.65 ? 'heavy' : 'melee'), cry: 'skeletonRattle', poise: 0.75 },
+  skeletonArcher: { pick: (_d, r, far) => (far ? 'ranged' : r < 0.2 ? 'heavy' : 'melee'), cry: 'skeletonRattle' },
+  skeletonChampion: { pick: (_d, r) => (r < 0.45 ? 'heavy' : 'melee'), cry: 'skeletonRattle', poise: 0.45 },
+  spider: { pick: leap, cry: 'spiderHiss', touch: 'web' },
+  bat: { pick: () => 'pounce', cry: 'batScreech', retreat: 1.2, flutter: 1.8 },
+  lurker: { pick: (_d, r) => (r < 0.4 ? 'heavy' : 'melee'), lurk: 5, poise: 0.4 },
+  hound: { pick: leap, cry: 'houndBark' },
+};
+
+/** What this one's blows (or bolts) leave behind: its kind's own touch plus those of its elite names. */
+function touchOf(e: Enemy, bolt = false): Touch[] | undefined {
+  const h = HABITS[e.def.model];
+  const t = bolt ? h?.boltTouch : h?.touch;
+  const out: Touch[] = t ? [t] : [];
+  for (const m of e.elite) if (m.onHit && !out.includes(m.onHit)) out.push(m.onHit);
+  return out.length ? out : undefined;
+}
+
+/** Called when a blow lands on a monster that lives through it. */
+export function onStruck(g: Game, e: Enemy) {
+  const h = HABITS[e.def.model];
+  if (!h?.blink || e.blinkCd > 0 || e.frozen > 0 || e.ally) return;
+  const pl = g.player.pos;
+  for (let i = 0; i < 8; i++) {
+    const a = Math.random() * Math.PI * 2, d = 6 + Math.random() * 4;
+    const x = pl.x + Math.cos(a) * d, z = pl.z + Math.sin(a) * d;
+    if (!isWalkable(x, z) || resolveCircle(x, z, e.radius).hit || segmentBlocked(pl.x, pl.z, x, z)) continue;
+    const col = 0x9fe8ff;
+    g.fx.burst(e.pos.x, e.pos.y + e.height * 0.5, e.pos.z, col, 18, 3, 0.22, 0.5);
+    e.pos.set(x, groundHeight(x, z), z);
+    e.vel.set(0, 0, 0);
+    e.root.position.copy(e.pos);
+    e.facing = Math.atan2(pl.x - x, pl.z - z);
+    g.fx.burst(x, e.pos.y + e.height * 0.5, z, col, 18, 3, 0.22, 0.5);
+    audio.play(h.cry ?? 'whoosh', { volume: 0.5, pitch: 1.3, distance: d });
+    e.blinkCd = h.blink;
+    e.attackCd = Math.max(e.attackCd, 0.9);
+    if (e.state === 'stagger' || e.state === 'attack') e.setState('chase');
+    return;
+  }
+}
 
 export function updateAI(g: Game, e: Enemy, dt: number) {
   const pl = g.player;
   e.stateT += dt;
   if (e.hitFlash > 0) e.hitFlash -= dt;
-  if (e.state === 'dead') { e.vel.multiplyScalar(Math.exp(-dt * 6)); e.integrate(dt); e.animate(dt); return; }
+  if (e.state === 'dead') { if (e.hidden) { e.hidden = false; e.root.visible = true; } e.vel.multiplyScalar(Math.exp(-dt * 6)); e.integrate(dt); e.animate(dt); return; }
+  if (e.blinkCd > 0) e.blinkCd -= dt;
 
   // far away: freeze to save CPU
   const dist = Math.hypot(e.pos.x - pl.pos.x, e.pos.z - pl.pos.z);
   if (dist > 140 && !e.isBoss) { e.root.visible = false; return; }
   e.root.visible = true;
   if (dist > 90 && e.state !== 'chase') { e.animate(dt * 0.5); return; }
+  const habit = HABITS[e.def.model] as Habit | undefined;
+
+  // ---------- lying in wait: unseen until the wanderer comes close (or something hurts it)
+  if (e.hidden) {
+    e.root.visible = false;
+    // (a survey pulse can still show it: its bar and its dot appear, the body stays down)
+    const near = dist < (habit?.lurk ?? 5) * (pl.crouching ? 0.6 : 1) && !pl.dead;
+    if (!near && e.hp >= e.maxHp) return;
+    e.hidden = false;
+    e.root.visible = true;
+    e.awareness = 1;
+    e.facing = Math.atan2(pl.pos.x - e.pos.x, pl.pos.z - e.pos.z);
+    g.fx.dust(e.pos.x, e.pos.y + 0.2, e.pos.z, 14);
+    g.fx.burst(e.pos.x, e.pos.y + 0.6, e.pos.z, 0x6c7044, 26, 4.5, 0.3, 0.7, 6);
+    audio.play('footstepWater', { volume: 1, pitch: 0.6, distance: dist });
+    audio.play(habit?.cry ?? 'ghoulSnarl', { volume: 0.8, pitch: 0.7, distance: dist });
+    g.cam.addShake(0.3);
+    g.ui.notify(LURK_TEXT, 'warn', 2.5);
+    g.inCombat = 6;
+    // it comes up swinging: a slow, heavy grab the wanderer can still roll away from
+    e.beginAttack('heavy');
+  }
 
   // ---------- status effects
   if (e.burning > 0) {
@@ -62,7 +161,8 @@ export function updateAI(g: Game, e: Enemy, dt: number) {
     if (e.awareness >= 1 && before < 1) {
       if (e.state === 'sleep' || e.state === 'wander' || e.state === 'idle' || e.state === 'alert') {
         e.setState('chase');
-        if (def.model.includes('olf')) audio.play('wolfGrowl', { distance: dist });
+        if (habit?.cry) audio.play(habit.cry, { distance: dist });
+        else if (def.model.includes('olf')) audio.play('wolfGrowl', { distance: dist });
         else if (def.model === 'skeleton') audio.play('skeletonRattle', { distance: dist });
         else if (def.model === 'troll') audio.play('trollRoar', { distance: dist });
         else if (e.human) audio.play('humanGrunt', { distance: dist });
@@ -114,7 +214,7 @@ export function updateAI(g: Game, e: Enemy, dt: number) {
     case 'return': {
       const d = e.moveToward(e.home.x, e.home.z, speed * 0.7, dt, 1);
       if (e.isBoss) e.hp = Math.min(e.maxHp, e.hp + e.maxHp * 0.2 * dt);
-      if (d < 1.5) { e.setState(e.tag === 'boss_witch' || e.tag === 'boss_knight' ? 'wander' : 'wander'); e.awareness = 0; }
+      if (d < 1.5) { e.setState('wander'); e.awareness = 0; if (habit?.lurk) { e.hidden = true; e.hp = e.maxHp; g.fx.dust(e.pos.x, e.pos.y + 0.2, e.pos.z, 8); } }
       break;
     }
     case 'stagger': {
@@ -132,6 +232,14 @@ export function updateAI(g: Game, e: Enemy, dt: number) {
       e.attackCd -= dt;
       const ranged = def.ranged;
       const want = ranged ? Math.min(def.attackRange * 0.7, 14) : def.attackRange * 0.85 + e.radius;
+      if (e.retreatT > 0) {
+        // hit and run: wheel away in an arc, then come in again
+        e.retreatT -= dt;
+        const away = tmp.set(e.pos.x - pl.pos.x, 0, e.pos.z - pl.pos.z).normalize();
+        const side = e.id % 2 ? 0.8 : -0.8;
+        e.moveToward(e.pos.x + (away.x - away.z * side) * 6, e.pos.z + (away.z + away.x * side) * 6, speed, dt);
+        break;
+      }
       if (ranged && dist < 6 && !e.isBoss) {
         // back off
         const away = tmp.set(e.pos.x - pl.pos.x, 0, e.pos.z - pl.pos.z).normalize();
@@ -140,7 +248,10 @@ export function updateAI(g: Game, e: Enemy, dt: number) {
         // surround: offset by id so packs fan out
         const ang = ((e.id * 2.39996) % (Math.PI * 2));
         const off = dist < 7 && !e.isBoss ? 1.6 : 0;
-        e.moveToward(pl.pos.x + Math.cos(ang) * off, pl.pos.z + Math.sin(ang) * off, speed, dt, want * 0.8);
+        // some never fly straight: they weave across the line to the wanderer
+        const weave = habit?.flutter ? Math.sin(g.time * 5 + e.id * 1.7) * habit.flutter * Math.min(1, dist / 4) / Math.max(1, dist) : 0;
+        const wx = -(pl.pos.z - e.pos.z) * weave, wz = (pl.pos.x - e.pos.x) * weave;
+        e.moveToward(pl.pos.x + Math.cos(ang) * off + wx, pl.pos.z + Math.sin(ang) * off + wz, speed, dt, want * 0.8);
       } else {
         e.vel.multiplyScalar(Math.exp(-dt * 8));
         e.facePoint(pl.pos.x, pl.pos.z, dt, 8);
@@ -159,7 +270,7 @@ export function updateAI(g: Game, e: Enemy, dt: number) {
       } else e.vel.multiplyScalar(Math.exp(-dt * 8));
       if (e.attack === 'slam') e.telegraph = Math.min(1, t / e.strikeAt);
       if (!e.struck && t >= e.strikeAt) { e.struck = true; e.telegraph = 0; resolveAttack(g, e, dist); }
-      if (t >= 1) { e.setState('chase'); e.attackCd = (def.attackCooldown ?? 1.5) * (0.7 + Math.random() * 0.6); }
+      if (t >= 1) { e.setState('chase'); e.attackCd = (def.attackCooldown ?? 1.5) * (0.7 + Math.random() * 0.6); if (habit?.retreat) e.retreatT = habit.retreat; }
       break;
     }
   }
@@ -181,7 +292,10 @@ function chooseAttack(g: Game, e: Enemy, dist: number) {
     case 'witch': e.beginAttack(r < 0.3 && dist < 7 ? 'slam' : r < 0.55 ? 'volley' : 'bolt'); break;
     case 'knight': e.beginAttack(r < 0.3 ? 'slam' : r < 0.6 ? 'heavy' : 'melee'); break;
     case 'king': e.beginAttack(dist > 8 ? (r < 0.5 ? 'volley' : 'bolt') : r < 0.3 ? 'slam' : r < 0.6 ? 'heavy' : 'melee'); break;
-    default: e.beginAttack(r < 0.2 ? 'heavy' : 'melee');
+    default: {
+      const h = HABITS[def.model];
+      e.beginAttack(h?.pick ? h.pick(dist, r, !!def.ranged) : def.ranged ? 'ranged' : r < 0.2 ? 'heavy' : 'melee');
+    }
   }
   if (e.attack === 'slam' || e.attack === 'volley') { if (e.isBoss || def.model === 'troll') audio.play(def.model === 'witch' ? 'witchCackle' : def.model === 'troll' ? 'trollRoar' : 'bossRoar', { volume: 0.6 }); }
   if (e.attack === 'ranged') audio.play('bowDraw', { distance: dist });
@@ -199,7 +313,7 @@ function resolveAttack(g: Game, e: Enemy, dist: number) {
       const to = new THREE.Vector3(pl.pos.x - e.pos.x, 0, pl.pos.z - e.pos.z);
       const inArc = to.length() < 0.5 || to.normalize().dot(f) > 0.35;
       audio.play(e.beast ? 'wolfBite' : 'swing', { distance: dist, volume: 0.6 });
-      if (dist < reach && inArc) g.combat.damagePlayer(dmg * (e.attack === 'heavy' ? 1.5 : 1), e.pos, { melee: true, source: e, knock: e.attack === 'heavy' ? 6 : 3 });
+      if (dist < reach && inArc) g.combat.damagePlayer(dmg * (e.attack === 'heavy' ? 1.5 : 1), e.pos, { melee: true, source: e, knock: e.attack === 'heavy' ? 6 : 3, touch: touchOf(e) });
       break;
     }
     case 'slam': {
@@ -208,21 +322,21 @@ function resolveAttack(g: Game, e: Enemy, dist: number) {
       g.fx.dust(e.pos.x, e.pos.y, e.pos.z, 20);
       g.cam.addShake(0.6);
       audio.play('fireImpact', { volume: 0.6, distance: dist });
-      if (dist < r) g.combat.damagePlayer(dmg * 1.4, e.pos, { knock: 8, source: e, unblockable: def.model === 'king' });
+      if (dist < r) g.combat.damagePlayer(dmg * 1.4, e.pos, { knock: 8, source: e, unblockable: def.model === 'king', touch: touchOf(e) });
       break;
     }
     case 'ranged': {
       const dir = targetPos.clone().sub(origin);
       const flight = dir.length() / 32;
       dir.y += 0.5 * 9.8 * 0.5 * flight * flight / Math.max(0.1, flight) ;
-      g.combat.spawnProjectile('enemyArrow', origin, dir.normalize().multiplyScalar(32), dmg, false, e);
+      g.combat.spawnProjectile('enemyArrow', origin, dir.normalize().multiplyScalar(32), dmg, false, e).touch = touchOf(e, true);
       audio.play('bowRelease', { distance: dist });
       break;
     }
     case 'bolt': {
-      const kind = def.model === 'witch' ? 'bolt' : 'darkBolt';
+      const kind = def.model === 'witch' ? 'bolt' : HABITS[def.model]?.bolt ?? 'darkBolt';
       const lead = targetPos.clone().addScaledVector(pl.vel, dist / 16 * 0.5);
-      g.combat.spawnProjectile(kind, origin.clone().setY(origin.y + 0.4), lead.sub(origin).normalize().multiplyScalar(16), dmg, false, e);
+      g.combat.spawnProjectile(kind, origin.clone().setY(origin.y + 0.4), lead.sub(origin).normalize().multiplyScalar(16), dmg, false, e).touch = touchOf(e, true);
       audio.play('fireCast', { distance: dist, pitch: 0.7 });
       break;
     }
@@ -238,10 +352,12 @@ function resolveAttack(g: Game, e: Enemy, dist: number) {
         }
         break;
       }
-      const kind = def.model === 'witch' ? 'bolt' : 'darkBolt';
-      for (let i = -2; i <= 2; i++) {
+      const kind = def.model === 'witch' ? 'bolt' : HABITS[def.model]?.bolt ?? 'darkBolt';
+      // a fan of five from the great ones, of three from the lesser
+      const n = e.isBoss ? 2 : 1;
+      for (let i = -n; i <= n; i++) {
         const dir = targetPos.clone().sub(origin).normalize().applyAxisAngle(new THREE.Vector3(0, 1, 0), i * 0.18);
-        g.combat.spawnProjectile(kind, origin.clone().setY(origin.y + 0.4), dir.multiplyScalar(13), dmg * 0.7, false, e);
+        g.combat.spawnProjectile(kind, origin.clone().setY(origin.y + 0.4), dir.multiplyScalar(13), dmg * 0.7, false, e).touch = touchOf(e, true);
       }
       audio.play('fireCast', { distance: dist, pitch: 0.6 });
       break;

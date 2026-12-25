@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createHumanoid, type HumanoidRig, type HumanAction } from '../models/humanoid';
 import { createWolf, createDeer, createBoar, createTroll, type BeastRig, type BeastAction } from '../models/creatures';
 import type { EnemyDef } from '../data/enemies';
+import type { EliteMod } from '../data/elites';
 import { groundHeight, isWalkable } from '../logic/world';
 import { resolveCircle } from '../game/collision';
 import { lerpAngle } from './player';
@@ -58,6 +59,14 @@ export class Enemy {
   sensedT = 0;
   /** seconds this one notices nothing (dug up by someone who knows the rites) */
   dazeT = 0;
+  /** lying in wait, unseen (bog lurkers) */
+  hidden = false;
+  /** seconds until it can slip away again (wraiths) */
+  blinkCd = 0;
+  /** seconds it keeps its distance after a strike (bats) */
+  retreatT = 0;
+  /** 정예 수식어: named twists on this one (empty for ordinary monsters) */
+  elite: EliteMod[] = [];
   /** white blink when struck, ash when dead */
   bodyFx = new BodyFx(this.root);
   private animAction: string = 'idle';
@@ -167,7 +176,7 @@ export class Enemy {
     else if (this.state === 'attack') {
       t = Math.min(1, this.attackT / this.attackDur);
       if (this.beast) action = this.attack === 'pounce' ? 'pounce' : this.attack === 'slam' ? 'slam' : this.attack === 'volley' ? 'howl' : 'bite';
-      else action = this.attack === 'heavy' || this.attack === 'slam' ? 'heavy' : this.attack === 'ranged' ? 'bowDraw' : this.attack === 'bolt' || this.attack === 'volley' ? 'cast' : (['attack1', 'attack2', 'attack3'][this.id % 3]);
+      else action = this.attack === 'heavy' || this.attack === 'slam' ? 'heavy' : this.attack === 'pounce' ? 'attack3' : this.attack === 'ranged' ? 'bowDraw' : this.attack === 'bolt' || this.attack === 'volley' ? 'cast' : (['attack1', 'attack2', 'attack3'][this.id % 3]);
     } else if (this.state === 'parley') { action = this.human ? 'talk' : 'idle'; t = (this.stateT % 2) / 2; }
     else if (this.state === 'alert' && this.beast && this.def.model.includes('olf') && this.stateT < 1.2 && this.awareness > 0.5) { action = 'idle'; }
     this.animAction = action; this.animT = t;

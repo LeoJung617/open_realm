@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Game } from './game';
 import type { Enemy } from '../entities/enemy';
+import { onStruck } from './ai';
 import { computeDamage, staminaCost } from '../logic/combat';
 import { XP_REWARDS } from '../logic/progression';
 import { spellCost, spellDamage, healAmount } from '../logic/spells';
@@ -13,8 +14,14 @@ import { queryNear } from './collision';
 import { questApi } from './quests';
 import { matEmissive } from '../models/materials';
 
+/** What a blow or a bolt can leave on the wanderer besides the wound. */
+export type Touch = 'burn' | 'chill' | 'web' | 'shock' | 'leech';
+
+const BOLT_COL: Record<string, number> = { firebolt: 0xff7a2a, darkBolt: 0xa050ff, bolt: 0x7aff6a, ghostBolt: 0x9fe8ff };
+
 interface Projectile {
-  kind: 'arrow' | 'firebolt' | 'enemyArrow' | 'bolt' | 'darkBolt';
+  kind: 'arrow' | 'firebolt' | 'enemyArrow' | 'bolt' | 'darkBolt' | 'ghostBolt';
+  touch?: Touch[];
   pos: THREE.Vector3; vel: THREE.Vector3; life: number; damage: number; fromPlayer: boolean;
   mesh: THREE.Object3D; pierce: number; hit: Set<number>; gravity: number; source?: Enemy; charge?: number; sneak?: boolean;
 }
@@ -147,6 +154,7 @@ export class Combat {
     g.inCombat = 6;
     if (e.isBoss) g.bossTarget = e;
     if (e.hp <= 0) this.killEnemy(e, o.skill, sneak);
+    else onStruck(g, e);
     return amount;
   }
 
@@ -176,7 +184,7 @@ export class Combat {
   }
 
   // ---------------------------------------------------------------- player takes damage
-  damagePlayer(amount: number, from: THREE.Vector3, o: { melee?: boolean; knock?: number; element?: string; source?: Enemy; unblockable?: boolean } = {}) {
+  damagePlayer(amount: number, from: THREE.Vector3, o: { melee?: boolean; knock?: number; element?: string; source?: Enemy; unblockable?: boolean; touch?: Touch[] } = {}) {
     const g = this.g, pl = g.player;
     if (pl.dead || g.mode === 'dialogue' || g.mode === 'ending') return;
     if (pl.iframes > 0) { if (o.melee) audio.play('whoosh', { volume: 0.4 }); return; }
@@ -220,6 +228,8 @@ export class Combat {
     g.cam.addShake(blocked ? 0.15 : 0.45);
     g.floatAt(new THREE.Vector3(pl.pos.x, pl.pos.y + 2, pl.pos.z), String(dmg), 'player');
     if (!blocked) { audio.play('playerHurt', { volume: 0.7 }); pl.takeHit(dir.multiplyScalar(o.knock ?? 3), !g.mods.noStagger && dmg > 8); g.fx.blood(pl.pos.x, pl.pos.y + 1.2, pl.pos.z, 6); }
+    // a blow that got through leaves its mark (a raised shield keeps fire, frost and webbing off)
+    if (o.touch && !blocked) for (const t of o.touch) g.afflict(t, dmg, o.source);
     if (g.state.hp <= 0) { g.state.hp = 0; g.onPlayerDeath(); }
   }
 
@@ -334,7 +344,7 @@ export class Combat {
     let best: Enemy | null = null, bs = -Infinity;
     const flat = dir.clone().setY(0).normalize();
     for (const e of g.enemies) {
-      if (!e.alive || e.ally || (!e.hostile && !e.def.passive && e.state === 'parley')) continue;
+      if (!e.alive || e.ally || (e.hidden && e.sensedT <= 0) || (!e.hostile && !e.def.passive && e.state === 'parley')) continue;
       const dx = e.pos.x - p.x, dz = e.pos.z - p.z;
       const d = Math.hypot(dx, dz);
       if (d > range || d < 0.01) continue;
@@ -382,8 +392,7 @@ export class Combat {
     let mesh: THREE.Object3D;
     if (kind === 'arrow' || kind === 'enemyArrow') { mesh = new THREE.Mesh(arrowGeo, arrowMat); }
     else {
-      const col = kind === 'firebolt' ? 0xff7a2a : kind === 'darkBolt' ? 0xa050ff : 0x7aff6a;
-      mesh = new THREE.Mesh(orbGeo, matEmissive(col, 3)); // its light comes from the shared pool (update)
+      mesh = new THREE.Mesh(orbGeo, matEmissive(BOLT_COL[kind] ?? 0x7aff6a, 3)); // its light comes from the shared pool (update)
     }
     mesh.position.copy(pos);
     g.engine.scene.add(mesh);
@@ -411,8 +420,8 @@ export class Combat {
       p.mesh.position.copy(p.pos);
       if (p.kind.includes('rrow')) p.mesh.lookAt(p.pos.clone().add(p.vel));
       else {
-        const col = p.kind === 'firebolt' ? 0xff8a3a : p.kind === 'darkBolt' ? 0x9a4dff : 0x8aff6a;
-        g.lightPool.request(p.pos.x, p.pos.y, p.pos.z, p.kind === 'firebolt' ? 0xff7a2a : p.kind === 'darkBolt' ? 0xa050ff : 0x7aff6a, 4, 8, 2);
+        const col = p.kind === 'firebolt' ? 0xff8a3a : p.kind === 'darkBolt' ? 0x9a4dff : p.kind === 'ghostBolt' ? 0xbff2ff : 0x8aff6a;
+        g.lightPool.request(p.pos.x, p.pos.y, p.pos.z, BOLT_COL[p.kind] ?? 0x7aff6a, 4, 8, 2);
         g.fx.trail(p.pos.x, p.pos.y, p.pos.z, col, 0.45);
         if (Math.random() < 0.5) g.fx.trail(p.pos.x, p.pos.y, p.pos.z, 0xffe0a0, 0.15);
       }
@@ -447,8 +456,8 @@ export class Combat {
         const pp = g.player.pos;
         const c = new THREE.Vector3(pp.x, pp.y + 1, pp.z);
         if (distToSegment(c, prev, p.pos) < 0.6) {
-          this.damagePlayer(p.damage, prev, { source: p.source, knock: 2 });
-          if (p.kind !== 'enemyArrow') g.fx.burst(p.pos.x, p.pos.y, p.pos.z, p.kind === 'darkBolt' ? 0xa050ff : 0x7aff6a, 20, 4);
+          this.damagePlayer(p.damage, prev, { source: p.source, knock: 2, touch: p.touch });
+          if (p.kind !== 'enemyArrow') g.fx.burst(p.pos.x, p.pos.y, p.pos.z, BOLT_COL[p.kind] ?? 0x7aff6a, 20, 4);
           done = true;
         }
         // allies can be hit too
@@ -478,8 +487,8 @@ export class Combat {
     } else if (p.kind === 'arrow') {
       audio.play('arrowHit', { volume: 0.4, distance: p.pos.distanceTo(g.player.pos) });
       this.stickArrow(p);
-    } else if (p.kind === 'bolt' || p.kind === 'darkBolt') {
-      g.fx.burst(p.pos.x, p.pos.y, p.pos.z, p.kind === 'darkBolt' ? 0xa050ff : 0x7aff6a, 20, 4);
+    } else if (p.kind === 'bolt' || p.kind === 'darkBolt' || p.kind === 'ghostBolt') {
+      g.fx.burst(p.pos.x, p.pos.y, p.pos.z, BOLT_COL[p.kind], 20, 4);
     }
   }
 

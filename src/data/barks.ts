@@ -56,6 +56,16 @@ export const MISC_TEXT = {
   barrierOpen: '세 조각이 공명하자 결계가 산산이 흩어졌다! 성문이 열린다.',
 };
 
+/** 상태 이상: told once, the first time each one takes hold. */
+export const AIL_TEXT: Record<'burn' | 'chill' | 'web' | 'shock', string> = {
+  burn: '몸에 불이 붙었다 — 구르거나 물에 들어가면 꺼진다.',
+  chill: '한기가 뼈에 스민다 — 발이 무거워지고 숨이 더디 돌아온다.',
+  web: '거미줄에 감겼다 — 구르면 끊어진다.',
+  shock: '공허가 몸을 훑고 지나갔다 — 기력과 마나가 빠져나간다.',
+};
+export const AIL_NAMES: Record<'burn' | 'chill' | 'web', string> = { burn: '불붙음', chill: '한기', web: '거미줄' };
+export const LURK_TEXT = '물 밑에서 무언가 솟구친다!';
+
 /** 탐험·발굴: what the wanderer is told while finding, sensing, digging, reading and praying. */
 export const EXPLORE_TEXT = {
   found: '발견',
