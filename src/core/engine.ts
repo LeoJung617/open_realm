@@ -6,6 +6,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { installAtmosphere } from '../world/atmosphere';
 import { SceneAOPass } from './scenepass';
+import { pixelLayout, PIXEL_LINES, PIXEL_FINISH, type PixelLevel } from '../logic/pixel';
 
 export type Quality = 'low' | 'medium' | 'high';
 
@@ -22,12 +23,13 @@ const GradeShader = {
     uContrast: { value: 1.06 },
     uShadowTint: { value: new THREE.Vector3(0.95, 0.99, 1.07) },
     uHighTint: { value: new THREE.Vector3(1.05, 1.0, 0.94) },
+    uGrain: { value: 0.012 },
   },
   vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse; uniform float uTime; uniform float uVignette; uniform float uDamage;
     uniform float uSaturation; uniform vec3 uLift; uniform vec3 uTint; uniform float uFade;
-    uniform float uContrast; uniform vec3 uShadowTint; uniform vec3 uHighTint;
+    uniform float uContrast; uniform vec3 uShadowTint; uniform vec3 uHighTint; uniform float uGrain;
     varying vec2 vUv;
     float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
     void main(){
@@ -50,9 +52,34 @@ const GradeShader = {
       float edge = smoothstep(0.25, 0.75, length(d));
       col = mix(col, vec3(0.45,0.02,0.02), edge * uDamage * 0.85);
       // film grain
-      col += (hash(vUv * 900.0 + uTime) - 0.5) * 0.012 * (0.3 + l);
+      col += (hash(vUv * 900.0 + uTime) - 0.5) * uGrain * (0.3 + l);
       col = mix(col, vec3(0.0), uFade);
       gl_FragColor = vec4(col, c.a);
+    }`,
+};
+
+/**
+ * Last step of the pixel-art picture, after tone mapping: each colour channel is cut to a few steps,
+ * and a fixed 4x4 pattern decides which of the two nearest steps a pixel takes, so smooth gradients
+ * (sky, fog, torchlight) become the banded, hatched ramps of old console art instead of flat stripes.
+ */
+const FinishShader = {
+  uniforms: {
+    tDiffuse: { value: null as THREE.Texture | null },
+    uLevels: { value: 40 },
+    uDither: { value: 0.7 },
+  },
+  vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse; uniform float uLevels; uniform float uDither;
+    varying vec2 vUv;
+    float bayer2(vec2 a){ a = floor(a); return fract(a.x / 2.0 + a.y * a.y * 0.75); }
+    float bayer4(vec2 a){ return bayer2(0.5 * a) * 0.25 + bayer2(a); }
+    void main(){
+      vec3 c = clamp(texture2D(tDiffuse, vUv).rgb, 0.0, 1.0);
+      float b = bayer4(gl_FragCoord.xy) - 0.46875; // centred: the 16 pattern values average to zero
+      c = floor(c * uLevels + 0.5 + b * uDither) / uLevels;
+      gl_FragColor = vec4(c, 1.0);
     }`,
 };
 
@@ -63,7 +90,16 @@ export class Engine {
   composer: EffectComposer;
   bloom: UnrealBloomPass;
   grade: ShaderPass;
+  finish: ShaderPass;
   quality: Quality = 'high';
+  /** pixel-art strength; 'off' draws at the screen's own resolution */
+  pixel: PixelLevel = 'off';
+  /** picture height in game pixels (0 when the pixel look is off) */
+  pixelLines = 0;
+  /** screen pixels per game pixel (1 when the pixel look is off) */
+  pixelScale = 1;
+  /** size of the picture on the page in CSS pixels (world-to-screen projections use this) */
+  viewW = window.innerWidth; viewH = window.innerHeight;
   sceneAO: SceneAOPass;
   private lastT = 0;
   private callbacks: ((dt: number, t: number) => void)[] = [];
@@ -100,23 +136,66 @@ export class Engine {
     this.grade = new ShaderPass(GradeShader);
     this.composer.addPass(this.grade);
     this.composer.addPass(new OutputPass());
+    this.finish = new ShaderPass(FinishShader);
+    this.finish.enabled = false;
+    this.composer.addPass(this.finish);
 
     window.addEventListener('resize', () => this.resize());
   }
 
-  setQuality(q: Quality) {
+  setQuality(q: Quality) { this.configure(q, this.pixel); }
+  setPixel(p: PixelLevel) { this.configure(this.quality, p); }
+
+  /** Quality decides what is drawn (shadows, bloom, occlusion); the pixel level decides how finely. */
+  configure(q: Quality, pixel: PixelLevel) {
     this.quality = q;
-    const pr = Math.min(window.devicePixelRatio, q === 'high' ? 1.5 : q === 'medium' ? 1.1 : 0.85);
-    this.renderer.setPixelRatio(pr);
+    this.pixel = pixel;
+    this.pixelLines = PIXEL_LINES[pixel];
+    const px = this.pixelLines > 0;
     this.renderer.shadowMap.enabled = q !== 'low';
     this.bloom.enabled = q !== 'low';
-    this.sceneAO.setSamples(q === 'high' ? 4 : q === 'medium' ? 2 : 0);
-    this.sceneAO.aoEnabled = q === 'high';
+    // pixel art wants hard edges: no multisampling, the outline pass draws the edges instead
+    this.sceneAO.setSamples(px ? 0 : q === 'high' ? 4 : q === 'medium' ? 2 : 0);
+    this.sceneAO.aoEnabled = px ? q !== 'low' : q === 'high';
+    this.sceneAO.setPixel(px);
+    this.sceneAO.outline = px ? 1 : 0;
+    this.finish.enabled = px;
+    const fu = this.finish.uniforms as any;
+    fu.uLevels.value = PIXEL_FINISH[pixel].levels || 255;
+    fu.uDither.value = PIXEL_FINISH[pixel].dither;
+    // film grain would make single game pixels flicker
+    (this.grade.uniforms as any).uGrain.value = px ? 0 : 0.012;
+    // glow spreads over fewer, bigger pixels
+    this.bloom.strength = px ? 0.5 : 0.34;
+    this.bloom.radius = px ? 0.42 : 0.55;
+    this.bloom.threshold = px ? 1.05 : 1.25;
     this.resize();
   }
 
   resize() {
     const w = window.innerWidth, h = window.innerHeight;
+    const canvas = this.renderer.domElement;
+    if (this.pixelLines > 0) {
+      const l = pixelLayout(w, h, this.pixelLines, window.devicePixelRatio || 1);
+      this.pixelScale = l.scale;
+      this.viewW = l.cssW; this.viewH = l.cssH;
+      this.renderer.setPixelRatio(1);
+      this.renderer.setSize(l.bufW, l.bufH, false);
+      // shown at an exact whole-number scale; the browser enlarges it without smoothing
+      canvas.style.width = `${l.cssW}px`;
+      canvas.style.height = `${l.cssH}px`;
+      canvas.style.imageRendering = 'pixelated';
+      this.camera.aspect = l.bufW / l.bufH;
+      this.camera.updateProjectionMatrix();
+      this.composer.setPixelRatio(1);
+      this.composer.setSize(l.bufW, l.bufH);
+      return;
+    }
+    const q = this.quality;
+    this.pixelScale = 1;
+    this.viewW = w; this.viewH = h;
+    canvas.style.imageRendering = '';
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, q === 'high' ? 1.5 : q === 'medium' ? 1.1 : 0.85));
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);

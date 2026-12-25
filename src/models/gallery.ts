@@ -2,6 +2,9 @@
 // Open /gallery.html?view=overview|chars|poses|buildings|castle|props|creatures|nature
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { SceneAOPass } from '../core/scenepass';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { createNatureGeometries } from './nature';
 import { createHumanoid, type HumanAction, type HumanAnim, type HumanoidOptions, type HumanoidRig, type WeaponKind } from './humanoid';
@@ -40,6 +43,17 @@ scene.environmentIntensity = 0.35;
 const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 800);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
+
+// In the pixel preview the picture goes through the game's own scene pass, so models show the same
+// dark one-pixel outlines and contact shading they get in the game (?outline=0 turns it off).
+const pixelComposer = pxLines > 0 && params.get('outline') !== '0' ? new EffectComposer(renderer) : null;
+if (pixelComposer) {
+  const pass = new SceneAOPass(scene, camera, window.innerWidth, window.innerHeight, 0);
+  pass.setPixel(true);
+  pass.outline = 1;
+  pixelComposer.addPass(pass);
+  pixelComposer.addPass(new OutputPass());
+}
 
 const hemi = new THREE.HemisphereLight(0xc8d8e8, 0x5a5040, 1.1);
 scene.add(hemi);
@@ -483,7 +497,7 @@ function frame(): void {
   shard.object.rotation.y += dt * 0.8;
   shard.object.position.y = 1.98 + Math.sin(elapsed * 1.6) * 0.08;
   controls.update();
-  renderer.render(scene, camera);
+  if (pixelComposer) pixelComposer.render(dt); else renderer.render(scene, camera);
   if (frames === 30) (window as unknown as { __galleryReady: boolean }).__galleryReady = true;
   if (statsEl && frames % 30 === 0) statsEl.textContent = `  calls ${renderer.info.render.calls}  tris ${renderer.info.render.triangles}`;
   requestAnimationFrame(frame);
@@ -492,5 +506,6 @@ window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  pixelComposer?.setSize(window.innerWidth, window.innerHeight);
 });
 requestAnimationFrame(frame);

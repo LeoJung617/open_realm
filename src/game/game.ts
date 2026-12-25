@@ -227,7 +227,7 @@ export class Game {
     if (cls === 'heal' || cls === 'player') v.y += 0;
     v.project(this.engine.camera);
     if (v.z > 1) return;
-    const W = window.innerWidth, H = window.innerHeight;
+    const W = this.engine.viewW, H = this.engine.viewH;
     this.ui.floatText((v.x * 0.5 + 0.5) * W + (Math.random() - 0.5) * 24, (-v.y * 0.5 + 0.5) * H, text, cls);
   }
 
@@ -333,7 +333,7 @@ export class Game {
   }
   applySettings() {
     const q = this.settings.quality;
-    this.engine.setQuality(q);
+    this.engine.configure(q, this.settings.pixel ?? 'mid');
     this.sky.setShadowQuality(q);
     setSurfaceDetail(q === 'low' ? 0 : 1);
     for (const e of this.enemies) e.root.traverse((o) => { if (o.name === 'fur-shells') o.visible = q !== 'low'; });
@@ -740,7 +740,7 @@ export class Game {
     this.ui.beginOverlays();
     const cam = this.engine.camera;
     const v = new THREE.Vector3();
-    const W = window.innerWidth, H = window.innerHeight;
+    const W = this.engine.viewW, H = this.engine.viewH;
     for (const e of this.enemies) {
       if (!e.alive || e.isBoss) continue;
       const d = e.pos.distanceTo(p);

@@ -3,6 +3,9 @@
 // AO at half resolution from depth alone (normals rebuilt from neighbouring depths, so no second
 // geometry pass), blurs it with depth-aware weights, and writes colour × AO into the composer's
 // read buffer — the drop-in place of a RenderPass.
+// In pixel-art mode the same composite also draws the outlines: a pixel that lies clearly behind
+// the surface next to it takes that nearer surface's darkened colour, so every silhouette gets a
+// one-pixel dark rim of its own hue (the "selective outline" of hand-drawn pixel art).
 import * as THREE from 'three';
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 
@@ -78,15 +81,46 @@ void main() {
 `;
 
 const COMP_FRAG = /* glsl */ `
-uniform sampler2D tColor; uniform sampler2D tAO; uniform float uStrength; uniform float uUseAO;
+uniform sampler2D tColor; uniform sampler2D tAO; uniform sampler2D tDepth;
+uniform float uStrength; uniform float uUseAO;
+uniform float uNear; uniform float uFar; uniform vec2 uTexel;
+uniform float uOutline;   // 0 = off, else how much of the outline colour replaces the pixel
+uniform vec3 uOutK;       // x: smallest step that counts (m), y: extra step per metre of distance, z: slope allowance
+uniform vec2 uOutFade;    // outline fades out between these distances (m)
+uniform float uOutDark;   // outline colour = nearer surface colour x this
 varying vec2 vUv;
+// 1 / view distance. Like the raw depth it changes linearly across the screen on any flat surface,
+// which is what lets a slope be told apart from a real step.
+float invZ(vec2 uv) { float d = texture2D(tDepth, uv).x; return (uFar - d * (uFar - uNear)) / (uNear * uFar); }
 void main() {
   vec4 c = texture2D(tColor, vUv);
   float ao = uUseAO > 0.5 ? texture2D(tAO, vUv).x : 1.0;
   // occlusion darkens shadows and mid-tones more than sunlit highlights
   float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
   float k = mix(1.0, ao, uStrength * (1.0 - 0.45 * smoothstep(0.4, 2.0, l)));
-  gl_FragColor = vec4(c.rgb * k, c.a);
+  vec3 rgb = c.rgb * k;
+  if (uOutline > 0.0) {
+    vec2 ox = vec2(uTexel.x, 0.0), oy = vec2(0.0, uTexel.y);
+    float wc = invZ(vUv);
+    float wl = invZ(vUv - ox), wr = invZ(vUv + ox), wd = invZ(vUv - oy), wu = invZ(vUv + oy);
+    // how far this pixel lies behind the straight line through its two neighbours, per axis;
+    // zero on a flat surface however steeply it is seen, large next to something nearer
+    float ex = wl + wr - 2.0 * wc - uOutK.z * min(abs(wl - wc), abs(wr - wc));
+    float ey = wd + wu - 2.0 * wc - uOutK.z * min(abs(wd - wc), abs(wu - wc));
+    float wn = max(max(wl, wr), max(wd, wu));
+    float zn = 1.0 / wn;
+    float tol = (uOutK.x + uOutK.y * zn) * wn * wn;
+    float edge = smoothstep(tol, tol * 1.5, max(ex, ey));
+    if (edge > 0.0) {
+      vec2 nuv = wn == wl ? vUv - ox : wn == wr ? vUv + ox : wn == wd ? vUv - oy : vUv + oy;
+      // the alpha a surface wrote is its outline weight: 1 for everything solid, 0 for grass and
+      // other fluff that would turn into scribble if every blade had a rim
+      vec4 nearCol = texture2D(tColor, nuv);
+      float fade = 1.0 - smoothstep(uOutFade.x, uOutFade.y, zn);
+      rgb = mix(rgb, min(rgb, nearCol.rgb) * uOutDark, edge * fade * uOutline * clamp(nearCol.a, 0.0, 1.0));
+    }
+  }
+  gl_FragColor = vec4(rgb, 1.0);
 }
 `;
 
@@ -95,6 +129,11 @@ export class SceneAOPass extends Pass {
   camera: THREE.PerspectiveCamera;
   sceneRT: THREE.WebGLRenderTarget;
   aoEnabled = true;
+  /** outline strength (0 = none); set by the engine in pixel-art mode */
+  outline = 0;
+  /** AO buffer size relative to the scene buffer: half normally, full when the scene itself is tiny */
+  private aoScale = 0.5;
+  private w = 1; private h = 1;
   private aoRT: THREE.WebGLRenderTarget;
   private blurRT: THREE.WebGLRenderTarget;
   private aoQuad: FullScreenQuad;
@@ -108,6 +147,7 @@ export class SceneAOPass extends Pass {
     super();
     this.scene = scene;
     this.camera = camera;
+    this.w = width; this.h = height;
     this.needsSwap = false;
     this.sceneRT = new THREE.WebGLRenderTarget(width, height, { type: THREE.HalfFloatType, samples });
     this.sceneRT.depthTexture = new THREE.DepthTexture(width, height, THREE.UnsignedIntType);
@@ -131,7 +171,13 @@ export class SceneAOPass extends Pass {
     });
     this.compMat = new THREE.ShaderMaterial({
       ...common,
-      uniforms: { tColor: { value: this.sceneRT.texture }, tAO: { value: this.aoRT.texture }, uStrength: { value: 0.75 }, uUseAO: { value: 1 } },
+      uniforms: {
+        tColor: { value: this.sceneRT.texture }, tAO: { value: this.aoRT.texture }, tDepth: { value: this.sceneRT.depthTexture },
+        uStrength: { value: 0.75 }, uUseAO: { value: 1 },
+        uNear: { value: 0.2 }, uFar: { value: 1600 }, uTexel: { value: new THREE.Vector2() },
+        uOutline: { value: 0 }, uOutK: { value: new THREE.Vector3(0.1, 0.012, 1.5) },
+        uOutFade: { value: new THREE.Vector2(28, 85) }, uOutDark: { value: 0.3 },
+      },
       fragmentShader: COMP_FRAG,
     });
     this.aoQuad = new FullScreenQuad(this.aoMat);
@@ -143,10 +189,29 @@ export class SceneAOPass extends Pass {
     if (this.sceneRT.samples !== n) { this.sceneRT.samples = n; this.sceneRT.dispose(); }
   }
 
+  /** Pixel-art mode: full-size AO (the scene buffer is already small) and nearest sampling so pixels stay crisp. */
+  setPixel(on: boolean): void {
+    const scale = on ? 1 : 0.5;
+    const filter = on ? THREE.NearestFilter : THREE.LinearFilter;
+    if (this.sceneRT.texture.magFilter !== filter) {
+      this.sceneRT.texture.magFilter = filter; this.sceneRT.texture.minFilter = filter;
+      this.sceneRT.texture.needsUpdate = true; this.sceneRT.dispose();
+    }
+    if (scale !== this.aoScale) { this.aoScale = scale; this.setSize(this.w, this.h); }
+  }
+
+  /** x: smallest depth step that gets an outline (m), y: extra per metre of distance, z: slope allowance; fade distances; darkness. */
+  setOutlineShape(minStep: number, perMetre: number, slope: number, fadeNear: number, fadeFar: number, dark: number): void {
+    const u = this.compMat.uniforms;
+    u.uOutK.value.set(minStep, perMetre, slope); u.uOutFade.value.set(fadeNear, fadeFar); u.uOutDark.value = dark;
+  }
+
   setSize(width: number, height: number): void {
+    this.w = width; this.h = height;
     this.sceneRT.setSize(width, height);
-    this.aoRT.setSize(Math.max(1, width >> 1), Math.max(1, height >> 1));
-    this.blurRT.setSize(Math.max(1, width >> 1), Math.max(1, height >> 1));
+    const aw = Math.max(1, Math.round(width * this.aoScale)), ah = Math.max(1, Math.round(height * this.aoScale));
+    this.aoRT.setSize(aw, ah);
+    this.blurRT.setSize(aw, ah);
   }
 
   render(renderer: THREE.WebGLRenderer, _writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget): void {
@@ -172,7 +237,11 @@ export class SceneAOPass extends Pass {
       renderer.setRenderTarget(this.aoRT);
       this.blurQuad.render(renderer);
     }
-    this.compMat.uniforms.uUseAO.value = useAO ? 1 : 0;
+    const cu = this.compMat.uniforms;
+    cu.uUseAO.value = useAO ? 1 : 0;
+    cu.uOutline.value = this.outline;
+    cu.uNear.value = cam.near; cu.uFar.value = cam.far;
+    cu.uTexel.value.set(1 / this.sceneRT.width, 1 / this.sceneRT.height);
     renderer.setRenderTarget(this.renderToScreen ? null : readBuffer);
     this.compQuad.render(renderer);
   }
