@@ -64,6 +64,21 @@ export class Combat {
       },
       onRoll: () => { audio.play('roll', { volume: 0.5 }); g.fx.dust(p().pos.x, p().pos.y, p().pos.z, 6); },
       canCast: () => true,
+      meleeTarget: () => {
+        // the closest foe within a long arm's reach, wherever it stands; ones ahead of the camera win ties
+        const pl = p(), f = g.cam.forward();
+        let best: Enemy | null = null, bestScore = Infinity;
+        for (const e of g.enemies) {
+          if (!e.alive || e.ally || e.hostile === false || e.hidden) continue;
+          const dx = e.pos.x - pl.pos.x, dz = e.pos.z - pl.pos.z, d = Math.hypot(dx, dz);
+          const reach = 3.2 + e.radius;
+          if (d > reach) continue;
+          const ahead = d > 0.01 ? (dx * f.x + dz * f.z) / d : 1;
+          const score = d - ahead * 0.6;
+          if (score < bestScore) { bestScore = score; best = e; }
+        }
+        return best ? { x: best.pos.x, z: best.pos.z } : null;
+      },
     };
   }
 

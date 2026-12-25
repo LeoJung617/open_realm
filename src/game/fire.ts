@@ -20,8 +20,16 @@ export class FireSystem {
   constructor(g: Game) {
     this.g = g;
     for (let i = 0; i < 4; i++) { const l = new THREE.PointLight(0xff7a2a, 0, 16, 1.6); g.engine.scene.add(l); this.lights.push(l); }
-    const geo = new THREE.CircleGeometry(1.3, 7).rotateX(-Math.PI / 2);
-    this.scorch = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color: 0x15110d, roughness: 1, transparent: true, opacity: 0.75, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }), 3000);
+    // burnt ground: soft, ragged ash blotches of mixed size, not hard tiles. They keep the scene's alpha
+    // untouched (alpha there is the outline weight), so no ink line is drawn round each one.
+    const geo = new THREE.PlaneGeometry(3, 3).rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0x2b241d, roughness: 1, transparent: true, opacity: 0.62, alphaMap: ashTexture(), depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -2,
+      blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+      blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+    });
+    this.scorch = new THREE.InstancedMesh(geo, mat, 3000);
     this.scorch.count = 0;
     this.scorch.frustumCulled = false;
     g.engine.scene.add(this.scorch);
@@ -70,8 +78,11 @@ export class FireSystem {
       const r = stepFire(this.grid, step, { windX: Math.cos(g.time * 0.01) * wind, windZ: Math.sin(g.time * 0.01) * wind, raining: g.weatherFx.rain > 0.35, rng: g.rng });
       for (const i of r.extinguished) {
         if (!this.grid.burnt[i] || this.scorchN >= 3000) continue;
+        // not every burnt cell leaves a mark, and each lands a little off its cell, so no grid shows through
+        if (Math.random() < 0.4) continue;
         const c = cellCenter(this.grid, i);
-        const m = new THREE.Matrix4().compose(new THREE.Vector3(c.x, groundHeight(c.x, c.z) + 0.06, c.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.random() * 6), new THREE.Vector3(1, 1, 1));
+        const jx = (Math.random() - 0.5) * CELL * 0.9, jz = (Math.random() - 0.5) * CELL * 0.9, sc = 0.6 + Math.random() * 0.9;
+        const m = new THREE.Matrix4().compose(new THREE.Vector3(c.x + jx, groundHeight(c.x + jx, c.z + jz) + 0.06, c.z + jz), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.random() * 6), new THREE.Vector3(sc, 1, sc));
         this.scorch.setMatrixAt(this.scorchN++, m);
         this.scorch.count = this.scorchN;
         this.scorch.instanceMatrix.needsUpdate = true;
@@ -113,4 +124,23 @@ export class FireSystem {
       this.crackleT = 0.4;
     }
   }
+}
+
+/** A ragged ash blotch: dense in the middle, broken and soft toward the rim (alpha only). */
+function ashTexture(): THREE.Texture {
+  const n = 64, data = new Uint8Array(n * n * 4);
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const blobs = Array.from({ length: 9 }, () => ({ x: 0.5 + (rnd() - 0.5) * 0.45, y: 0.5 + (rnd() - 0.5) * 0.45, r: 0.12 + rnd() * 0.16 }));
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const u = (x + 0.5) / n, v = (y + 0.5) / n;
+    let a = 0;
+    for (const b of blobs) a = Math.max(a, 1 - Math.hypot(u - b.x, v - b.y) / b.r);
+    a = Math.max(0, Math.min(1, a * 1.6 - rnd() * 0.35));
+    const i = (y * n + x) * 4, val = Math.round(a * 255);
+    data[i] = data[i + 1] = data[i + 2] = val; data[i + 3] = 255;
+  }
+  const t = new THREE.DataTexture(data, n, n, THREE.RGBAFormat);
+  t.needsUpdate = true;
+  return t;
 }

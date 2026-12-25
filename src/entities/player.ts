@@ -19,6 +19,8 @@ export interface PlayerHooks {
   onRoll?: () => void;
   staminaFor?: (what: 'attack' | 'heavy' | 'roll' | 'sprint' | 'block', dt?: number) => boolean;
   canCast?: () => boolean;
+  /** where a melee swing should turn to: the nearest foe within reach, or null to swing where the camera looks */
+  meleeTarget?: () => { x: number; z: number } | null;
 }
 
 export class Player {
@@ -63,8 +65,11 @@ export class Player {
 
   get busy() { return this.action !== 'none' && this.action !== 'bow'; }
 
+  /** true only while the cast motion is a staff's own attack (a hotbar spell plays the same motion but is already cast) */
+  private staffCast = false;
+
   startAction(a: PlayerAction) {
-    this.action = a; this.actionT = 0; this.struck = false; this.comboQueued = false;
+    this.action = a; this.actionT = 0; this.struck = false; this.comboQueued = false; this.staffCast = false;
   }
 
   takeHit(knock: THREE.Vector3, stagger: boolean) {
@@ -115,15 +120,15 @@ export class Player {
       if (this.weaponMode === 'melee') {
         if (input.isDown('attack') && this.action === 'none') this.heavyHold += dt;
         if (input.wasReleased('attack') && this.action === 'none') {
-          if (this.heavyHold > 0.32) { if (h.staminaFor?.('heavy') ?? true) { this.startAction('heavy'); this.faceCamera(cam); } }
-          else if (h.staminaFor?.('attack') ?? true) { this.startAction('attack1'); this.faceCamera(cam); }
+          if (this.heavyHold > 0.32) { if (h.staminaFor?.('heavy') ?? true) { this.startAction('heavy'); this.faceSwing(cam, h); } }
+          else if (h.staminaFor?.('attack') ?? true) { this.startAction('attack1'); this.faceSwing(cam, h); }
           this.heavyHold = 0;
         } else if (input.wasPressed('attack') && this.action.startsWith('attack') && this.actionT > ACTION_TIME[this.action] * 0.35) {
           this.comboQueued = true;
         }
         if (!input.isDown('attack') && this.action !== 'none') this.heavyHold = 0;
       } else if (this.weaponMode === 'staff') {
-        if (input.wasPressed('attack') && this.action === 'none' && (h.canCast?.() ?? true)) { this.startAction('cast'); this.faceCamera(cam); }
+        if (input.wasPressed('attack') && this.action === 'none' && (h.canCast?.() ?? true)) { this.startAction('cast'); this.staffCast = true; this.faceCamera(cam); }
       } else if (this.weaponMode === 'bow') {
         if (input.isDown('attack') && (this.action === 'none' || this.action === 'bow')) {
           if (this.action === 'none') this.startAction('bow');
@@ -146,13 +151,13 @@ export class Player {
       const sAt = STRIKE_AT[this.action];
       if (sAt !== undefined && !this.struck && this.actionT >= dur * sAt) {
         this.struck = true;
-        if (this.action === 'cast') h.onCast?.();
+        if (this.action === 'cast') { if (this.staffCast) h.onCast?.(); }
         else h.onStrike?.(this.action as 'attack1');
       }
       if (this.actionT >= dur) {
         if (this.comboQueued && (this.action === 'attack1' || this.action === 'attack2') && (h.staminaFor?.('attack') ?? true)) {
           this.startAction(this.action === 'attack1' ? 'attack2' : 'attack3');
-          this.faceCamera(cam);
+          this.faceSwing(cam, h);
         } else this.action = 'none';
       }
     } else if (this.action === 'dead') {
@@ -231,6 +236,13 @@ export class Player {
         else if (this.aiming) { anim = 'bowDraw'; at = 0.2; }
     }
     this.rig.update(dt, { speed: this.moveSpeed, action: anim, actionT: at, crouch: this.crouching });
+  }
+
+  /** A melee swing turns to the foe in reach, even one between the wanderer and the camera; otherwise where the camera looks. */
+  faceSwing(cam: ThirdPersonCamera, h: PlayerHooks) {
+    const t = h.meleeTarget?.();
+    if (t) this.facing = Math.atan2(t.x - this.pos.x, t.z - this.pos.z);
+    else this.faceCamera(cam);
   }
 
   faceCamera(cam: ThirdPersonCamera, rate?: number) {
