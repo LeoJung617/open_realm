@@ -13,7 +13,8 @@ import { FX } from '../fx/particles';
 import { bodyFxWarmup } from '../fx/bodyfx';
 import { Portraits } from './portrait';
 import { Dungeons } from './dungeon';
-import { Exploring } from './explore';
+import { Exploring, plainExploreKit } from './explore';
+import { createDigMound, createDugHole, createLoreStone } from '../models/props';
 import { createCryptKit } from '../models/cryptkit';
 import { relicStats } from '../logic/secrets';
 import { AIL_TEXT, AIL_NAMES, ELITE_TEXT, SPLIT_TEXT } from '../data/barks';
@@ -155,7 +156,8 @@ export class Game {
     this.pickups = new Pickups(this);
     this.dungeons = new Dungeons(this, createCryptKit);
     await progress(0.85, '옛 자리를 세우는 중');
-    this.explore = new Exploring(this);
+    // the prop set's own mound, hole and carved stone; the places themselves still use plain stand-ins
+    this.explore = new Exploring(this, { ...plainExploreKit, digMound: createDigMound, dugHole: createDugHole, loreStone: createLoreStone });
     scene.add(this.explore.group);
     this.ui.bind(this.state, this.settings, this.uiActions());
     this.ui.statsSummary = () => this.statsSummary();
