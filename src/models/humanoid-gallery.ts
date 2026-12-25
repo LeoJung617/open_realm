@@ -7,7 +7,7 @@
 //   h-move / h-fight / h-act   frozen frames of the motion, seen from behind as in play
 //   h-walk                 walk and run cycles from the side
 //   h-face                 heads close up (dialogue portraits are cut from the model)
-// Suffix -d (or query light=day): flat daylight instead of the dusk.
+// Suffix -d (or query light=day): flat daylight instead of the dusk. Suffix -n: underground, torchlight only.
 import * as THREE from 'three';
 import { colored, matStandard, updateSurfaceLighting } from './materials';
 import { countTris, shadeFaces } from './util';
@@ -159,7 +159,7 @@ const DUSK_BG = 0x2a2433;
 
 export function setupHumanoidGallery(ctx: HumanoidGalleryCtx): HumanoidGallery {
   const { scene, camera } = ctx;
-  const view = ctx.view.replace(/-d$/, ''); // suffix -d: flat daylight
+  const view = ctx.view.replace(/-[dn]$/, ''); // suffix -d: flat daylight, -n: underground
   const mine = view === 'ingame' || /^ingame\d+$/.test(view) || view.startsWith('h-');
   if (!mine) return { view: null, update() { /* not our view */ } };
 
@@ -189,6 +189,7 @@ export function setupHumanoidGallery(ctx: HumanoidGalleryCtx): HumanoidGallery {
 
   // ---- light: the game's dusk (warm low sun, cold sky), or flat daylight with ?light=day
   const day = ctx.params.get('light') === 'day' || ctx.view.endsWith('-d');
+  const dark = ctx.view.endsWith('-n');
   const bg = scene.background as THREE.Color;
   const rad = new THREE.Color(), rim = new THREE.Color();
   function mood(sx: number, sy: number, sz: number): void {
@@ -197,6 +198,24 @@ export function setupHumanoidGallery(ctx: HumanoidGalleryCtx): HumanoidGallery {
       scene.fog = new THREE.Fog(bg.getHex(), 60, 240);
       ctx.sunDir.set(sx, 0.75, sz).normalize();
       rad.copy(ctx.sun.color).multiplyScalar(ctx.sun.intensity); rim.set(0x8090a8);
+      return;
+    }
+    if (dark) {
+      // world/sky.ts underground: no sun, a faint cold fill, and one torch some metres off
+      bg.set(0x030305);
+      scene.fog = new THREE.FogExp2(0x030305, 0.017);
+      scene.environmentIntensity = 0;
+      ctx.hemi.color.set(0x5a6388); ctx.hemi.groundColor.set(0x191922); ctx.hemi.intensity = 0.62;
+      scene.add(new THREE.AmbientLight(0x404a60, 0.42));
+      ctx.sun.intensity = 0;
+      // the light the wanderer carries underground (game.ts lantern), and a wall torch further in
+      const lantern = new THREE.PointLight(0xffb070, 11.5, 22, 1.4);
+      lantern.position.set(SX, 2.0, -0.7);
+      const torch = new THREE.PointLight(0xff7a2a, 9, 16, 1.6);
+      torch.position.set(SX - 5.5, 2.4, 8);
+      scene.add(lantern, torch);
+      ctx.sunDir.set(sx, sy, sz).normalize();
+      rad.set(0x000000); rim.set(0x39405a);
       return;
     }
     bg.set(DUSK_BG);
@@ -313,7 +332,7 @@ export function setupHumanoidGallery(ctx: HumanoidGalleryCtx): HumanoidGallery {
     view: out,
     update(dt) {
       for (const l of live) l.rig.update(dt, l.anim);
-      if (!day) updateSurfaceLighting(camera, ctx.sunDir, rad, rim, 0.3);
+      if (!day) updateSurfaceLighting(camera, ctx.sunDir, rad, rim, dark ? 0.18 : 0.3);
     },
   };
 }
@@ -348,6 +367,32 @@ const EXTRA_SETS: Record<string, { figs: Fig[]; dx?: number }> = {
     ],
     dx: 2.0,
   },
+  'h-wind': {
+    figs: [
+      { ...NEW_FIG.ghoul, name: 'ghoul-claw', a: { action: 'attack1', actionT: 0.3 } },
+      { ...NEW_FIG.ghoul, name: 'ghoul-crouch', a: { action: 'attack3', actionT: 0.16 } },
+      { ...NEW_FIG.ghoul, name: 'ghoul-leap', a: { action: 'attack3', actionT: 0.3 } },
+      { ...NEW_FIG.wraith, name: 'wraith-cast', a: { action: 'cast', actionT: 0.3 } },
+      { ...NEW_FIG.wraith, name: 'wraith-claw', a: { action: 'attack1', actionT: 0.3 } },
+      { ...NEW_FIG.cultist, name: 'cultist-cast', a: { action: 'cast', actionT: 0.3 } },
+      { ...NEW_FIG.cultist, name: 'cultist-slam', a: { action: 'heavy', actionT: 0.3 } },
+      { ...NEW_FIG.archer, name: 'archer-draw', a: { action: 'bowDraw', actionT: 0.6 } },
+      { ...NEW_FIG.champion, name: 'champion-chop', a: { action: 'attack3', actionT: 0.3 } },
+      { name: 'guardian-slam', make: () => createCryptGuardian({ scale: 1 }), a: { action: 'heavy', actionT: 0.3 } },
+      { name: 'guardian-swing', make: () => createCryptGuardian({ scale: 1 }), a: { action: 'attack1', actionT: 0.3 } },
+    ],
+    dx: 1.9,
+  },
+  // as the game builds the two keepers (entities/enemy.ts)
+  'h-keep': {
+    figs: [
+      NEW_FIG.wraith, { name: 'lampKeeper', make: () => createWraith({ scale: 1.3, tint: 0x5a4a3a, glow: 0xffb24a }) },
+      NEW_FIG.guardian, { name: 'tombWarden', make: () => createCryptGuardian({ scale: 1.45, tint: 0x4a5a6c, glow: 0x9fd8ff }), sh: 0x3a4450 },
+    ],
+    dx: 3.2,
+  },
+  ingame7: { figs: [NEW_FIG.ghoul, NEW_FIG.wraith, NEW_FIG.cultist, NEW_FIG.champion, NEW_FIG.guardian] },
+  ingame8: { figs: [{ name: 'lampKeeper', make: () => createWraith({ scale: 1.3, tint: 0x5a4a3a, glow: 0xffb24a }) }, NEW_FIG.cultist2, NEW_FIG.soldier, { name: 'tombWarden', make: () => createCryptGuardian({ scale: 1.45, tint: 0x4a5a6c, glow: 0x9fd8ff }), sh: 0x3a4450 }] },
   ingame5: { figs: [NEW_FIG.ghoul, NEW_FIG.soldier, NEW_FIG.wraith, NEW_FIG.cultist] },
   ingame6: { figs: [NEW_FIG.archer, NEW_FIG.champion, NEW_FIG.guardian, NEW_FIG.cultist2] },
 };

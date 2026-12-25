@@ -8,7 +8,7 @@
 //   humanoid-gear.ts     weapons, tools and shields
 //   humanoid-anim.ts     poses, walk/run cycle, actions, cloth and grip follow-through
 //   humanoid-rig.ts      assembly: build, rebuild on equipment change, weapon and shield handling
-import { shade, type CreatureOptions, type HumanoidOptions, type HumanoidRig } from './humanoid-kit';
+import { mix, shade, type CreatureOptions, type HumanoidOptions, type HumanoidRig } from './humanoid-kit';
 import { makeRig } from './humanoid-rig';
 import { buildCultist, buildGhoul, buildSkeleton, buildWraith } from './humanoid-undead';
 
@@ -28,6 +28,9 @@ export function createHumanoid(opts: HumanoidOptions = {}): HumanoidRig {
   return makeRig(opts);
 }
 
+/** is this glow colour a warm one (flame) and not a cold one (ghost light)? */
+const warm = (hex: number): boolean => ((hex >> 16) & 255) > (hex & 255) * 1.3;
+
 /** Ghoul: a hunched corpse-eater on long arms. Fights with its claws: leave the weapon at 'none'. */
 export function createGhoul(o: CreatureOptions = {}): HumanoidRig {
   const rig = makeRig(
@@ -38,11 +41,14 @@ export function createGhoul(o: CreatureOptions = {}): HumanoidRig {
   return rig;
 }
 
-/** Wraith: a floating, legless shroud with two lights in its hood. Bare bone hands by default; a scythe suits it too. */
+/**
+ * Wraith: a floating, legless shroud with two lights in its hood. Bare bone hands by default; a scythe suits it too.
+ * With a warm glow (or `lamp: true`) it is the lamp keeper: a lit lamp hangs from its left hand.
+ */
 export function createWraith(o: CreatureOptions = {}): HumanoidRig {
-  const tint = o.tint ?? 0x4b5568;
+  const tint = o.tint ?? 0x4b5568, glow = o.glow ?? 0x9d86ff;
   const rig = makeRig(
-    { robe: true, tunic: tint, cape: shade(tint, 0.7), cloak: 'tattered', glowEyes: o.glow ?? 0x9d86ff, scale: o.scale ?? 1, seed: o.seed },
+    { robe: true, tunic: tint, cape: shade(tint, 0.7), cloak: 'tattered', glowEyes: glow, lamp: o.lamp ?? warm(glow), scale: o.scale ?? 1, seed: o.seed },
     { creature: 'wraith', body: buildWraith, height: 2.05 },
   );
   rig.setWeapon('none');
@@ -53,21 +59,26 @@ export function createWraith(o: CreatureOptions = {}): HumanoidRig {
 export function createCultist(o: CreatureOptions = {}): HumanoidRig {
   const rig = makeRig(
     {
-      robe: true, helmet: 'hood', hairStyle: 'hood', mask: 'bone', outfit: 'monk', tunic: o.tint ?? 0x4f2022, pants: 0x241c1c, boots: 0x1e1612,
+      robe: true, helmet: 'hood', hairStyle: 'hood', mask: 'bone', outfit: 'monk', tunic: o.tint ?? 0x642828, pants: 0x241c1c, boots: 0x1e1612,
       belt: 0x2a1c14, skin: 0xb9a08a, trim: 0xc46a2c, glowEyes: o.glow ?? null, scale: o.scale ?? 1, seed: o.seed,
     },
-    { body: buildCultist, height: 1.98 },
+    { body: buildCultist, height: 1.98, heavy: 'slam' },
   );
   rig.setWeapon('staff', 0x2a2024);
   return rig;
 }
 
-/** Crypt guardian: a giant skeleton in old plate with a light burning in its breast. Comes with a great axe. */
+/**
+ * Crypt guardian: a giant skeleton in old plate with a light burning in its breast. Comes with a great axe.
+ * The plate takes its colour from the tint; a cold glow turns the gold of its edges to pale silver (the tomb warden).
+ */
 export function createCryptGuardian(o: CreatureOptions = {}): HumanoidRig {
-  const tint = o.tint ?? 0x3c4a48;
+  const tint = o.tint ?? 0x3c4a48, glow = o.glow ?? 0xff8a3a;
+  const metal = o.metal ?? shade(mix(tint, 0x7c8478, 0.45), 1.25);
+  const trim = o.trim ?? (warm(glow) ? 0xb08a3a : 0xb9c2cc);
   const rig = makeRig(
-    { skeleton: true, glowEyes: o.glow ?? 0xff8a3a, tunic: tint, cape: shade(tint, 0.8), metal: 0x586660, trim: 0xb08a3a, bulk: 1.25, scale: o.scale ?? 1.5, seed: o.seed },
-    { creature: 'skeleton', variant: 'guardian', body: buildSkeleton, height: 2.12, shield: 'kite' },
+    { skeleton: true, glowEyes: glow, tunic: tint, cape: shade(tint, 0.8), metal, trim, bulk: 1.25, scale: o.scale ?? 1.5, seed: o.seed },
+    { creature: 'skeleton', variant: 'guardian', body: buildSkeleton, height: 2.12, shield: 'kite', heavy: 'slam' },
   );
   rig.setWeapon('greataxe');
   return rig;

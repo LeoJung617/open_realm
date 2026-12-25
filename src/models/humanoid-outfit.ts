@@ -4,7 +4,7 @@
 // value (dark leather | pale linen | bright steel), and an outline broken by hood peaks, torn
 // hems, a single pauldron, a scabbard and whatever is strapped to the back.
 import * as THREE from 'three';
-import { matMetal } from './materials';
+import { matMetal, matStandard } from './materials';
 import { lathe, smoothstep, sweep, welded, type V3 } from './util';
 import {
   TAU, band, chunk, clamp, desat, ell, grid, hash1, hoop, interp, lerp, lining, loft, luma, mix, orient, paints, rigid, ringAt, ringAtOff, shade,
@@ -16,6 +16,14 @@ import { ARM, LEG, Frame, Head, buildArms, buildHead, buildLegs, buildTorso, glo
 const _p = new THREE.Vector3();
 const _q = new THREE.Vector3();
 const M: AO = { mat: matMetal, surf: 'metal' };
+/**
+ * Corroded metal (what the undead wear) is drawn dull instead of polished: polished metal shows
+ * only what it reflects, and underground there is nothing to reflect, so it would vanish.
+ * Switch on before building such a figure and off again after.
+ */
+export function corroded(on: boolean): void {
+  M.mat = on ? matStandard : matMetal;
+}
 
 function sat(hex: number): number {
   const r = (hex >> 16) & 255, g = (hex >> 8) & 255, b = hex & 255;

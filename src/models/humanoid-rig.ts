@@ -22,6 +22,8 @@ export interface RigSpec {
   height?: number;
   /** style of the shield this figure carries */
   shield?: 'round' | 'kite';
+  /** what the 'heavy' action is: the spinning cut (default) or an overhead slam */
+  heavy?: 'spin' | 'slam';
 }
 
 export function makeRig(opts: HumanoidOptions, spec: RigSpec = {}): HumanoidRig {
@@ -43,7 +45,12 @@ export function makeRig(opts: HumanoidOptions, spec: RigSpec = {}): HumanoidRig 
   let handK = 1;
   let meshes: THREE.SkinnedMesh[] = [];
   let skeleton: THREE.Skeleton | null = null;
-  let L: Look = resolveLook(o, 'none', creature, spec.variant);
+  const look = (w: WeaponKind): Look => {
+    const l = resolveLook(o, w, creature, spec.variant);
+    l.slam = spec.heavy === 'slam';
+    return l;
+  };
+  let L: Look = look('none');
   let key = '';
   // while digging, a shovel takes the place of whatever is held
   let stash: { weapon: WeaponKind; model: WeaponModel | null } | null = null;
@@ -75,7 +82,7 @@ export function makeRig(opts: HumanoidOptions, spec: RigSpec = {}): HumanoidRig 
       scaler.remove(B.hips);
       skeleton.dispose();
     }
-    L = resolveLook(o, stash ? stash.weapon : hold.weapon, creature, spec.variant);
+    L = look(stash ? stash.weapon : hold.weapon);
     key = gearKey(L);
     const rb = new RigBuilder();
     const Pr = propFor(L);
@@ -125,7 +132,7 @@ export function makeRig(opts: HumanoidOptions, spec: RigSpec = {}): HumanoidRig 
       weaponTint = tint;
       hold.model = buildWeapon(kind, weaponTint, L.glow ?? undefined);
       // a quiver or a scabbard is part of the body: rebuild only if that changes
-      if (!B || gearKey(resolveLook(o, kind, creature, spec.variant)) !== key) build();
+      if (!B || gearKey(look(kind)) !== key) build();
       else {
         L.weapon = kind;
         attach();

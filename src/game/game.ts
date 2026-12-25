@@ -55,6 +55,9 @@ export type Mode = 'loading' | 'title' | 'story' | 'play' | 'dialogue' | 'menu' 
 
 const DAY_SECONDS = 720; // 12 real minutes per in-game day
 
+/** The colour each keeper underground is lit by. */
+const KEEPER_GLOW: Record<string, number> = { cryptGuardian: 0xff8a3a, lampKeeper: 0xffb24a, tombWarden: 0x9fd8ff };
+
 /** Spawn tags that never rise with a name. */
 const NO_ELITE_TAGS = new Set(['summon', 'opening', 'split', 'den_pup']);
 
@@ -103,6 +106,8 @@ export class Game {
   channel: Channel | null = null;
   private musicMood = '';
   lantern = new THREE.PointLight(0xffb070, 0, 16, 1.4);
+  /** One light that stands with whatever keeps a place underground, so it is seen by its own glow (always in the scene: no shader rebuilds). */
+  keeperLight = new THREE.PointLight(0xff8a3a, 0, 10, 1.6);
   lightPool!: LightPool;
   portraits!: Portraits;
   dungeons!: Dungeons;
@@ -147,6 +152,7 @@ export class Game {
     this.player = new Player();
     scene.add(this.player.root);
     scene.add(this.lantern);
+    scene.add(this.keeperLight);
     this.lightPool = new LightPool(scene, 6);
     this.portraits = new Portraits(this.engine, this.sky);
     for (const d of NPCS) { const n = new Npc(d); this.npcs.push(n); scene.add(n.root); }
@@ -823,6 +829,15 @@ export class Game {
     const sight = 1 + Math.max(0, this.relic.nightSight);
     this.lantern.intensity = dark * sight * (8.5 + this.sky.indoor * 3 + Math.sin(t * 9.1) * 0.35 + Math.sin(t * 23.7) * 0.2);
     this.lantern.distance = (16 + this.sky.indoor * 6) * (0.6 + 0.4 * sight);
+    // the keeper of a place underground carries its own light: lamp, breast-fire or grave-cold
+    let keeper: Enemy | null = null;
+    if (this.sky.indoor > 0.5) for (const e of this.enemies) if (e.alive && e.isBoss && e.pos.distanceTo(ppos) < 45) { keeper = e; break; }
+    const kl = this.keeperLight;
+    if (keeper) {
+      kl.color.setHex(KEEPER_GLOW[keeper.def.id] ?? 0xff8a3a);
+      kl.position.set(keeper.pos.x + Math.sin(keeper.facing) * 0.9, keeper.pos.y + keeper.height * 0.6, keeper.pos.z + Math.cos(keeper.facing) * 0.9);
+      kl.intensity += (7 + Math.sin(t * 5.3) * 0.6 - kl.intensity) * Math.min(1, dt * 3);
+    } else kl.intensity += (0 - kl.intensity) * Math.min(1, dt * 2);
     this.engine.scene.environmentIntensity = (0.03 + (1 - this.sky.night) * 0.26) * (1 - this.sky.indoor);
     this.updateSurfaceLights();
     this.water.update(t, this.sky.sunDir, this.sky.sun.color, this.sky.horizonColor, this.sky.night, this.weatherFx.rain, this.sky.zenithColor);

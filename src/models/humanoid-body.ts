@@ -54,6 +54,10 @@ export interface Look {
   regal: boolean;
   weapon: WeaponKind;
   lantern: boolean;
+  /** a lit lamp in the left hand */
+  lamp: boolean;
+  /** 'heavy' is an overhead slam instead of the spinning cut (set by the rig) */
+  slam: boolean;
 }
 
 const DEF = {
@@ -136,7 +140,7 @@ export function resolveLook(o: HumanoidOptions, weapon: WeaponKind, creature: Cr
     cape: cape == null ? null : clampLuma(cape, 0.13, 0.6),
     linen: LINEN,
     leather: mix(leatherBase, o.belt ?? DEF.belt, 0.35),
-    metal: o.metal ?? (hollow || regal ? STEEL_HOLLOW : skeleton ? 0x5e5652 : STEEL_WORN),
+    metal: o.metal ?? (hollow || regal ? STEEL_HOLLOW : skeleton ? 0x73665c : STEEL_WORN),
     trim: o.trim ?? GOLD_TARNISHED,
     glow,
     hairStyle, beard,
@@ -152,6 +156,8 @@ export function resolveLook(o: HumanoidOptions, weapon: WeaponKind, creature: Cr
     seed: o.seed ?? 0,
     soft, child, hollow, regal, weapon,
     lantern: !inferred && !!pre.lantern,
+    lamp: !!o.lamp,
+    slam: false,
   };
 }
 

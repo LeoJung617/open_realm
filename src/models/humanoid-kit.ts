@@ -77,6 +77,8 @@ export interface HumanoidOptions {
   variant?: 'soldier' | 'archer' | 'champion';
   /** varies tears, dents and small asymmetries between instances of the same look */
   seed?: number;
+  /** a lit lamp carried in the left hand (wraiths) */
+  lamp?: boolean;
 }
 
 export type WeaponKind =
@@ -103,6 +105,11 @@ export interface CreatureOptions {
   /** main cloth or hide colour */
   tint?: number;
   seed?: number;
+  /** wraith: carries a lit lamp in its left hand. Default: on when the glow colour is warm (the lamp keeper) */
+  lamp?: boolean;
+  /** crypt guardian: colour of the old plate (default: taken from the tint) and of its edges and helm blades (default: gold with a warm glow, pale silver with a cold one) */
+  metal?: number;
+  trim?: number;
 }
 
 // ---------------------------------------------------------------- small helpers

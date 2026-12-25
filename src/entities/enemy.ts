@@ -108,11 +108,11 @@ export class Enemy {
       case 'skeletonChampion': this.human = createHumanoid({ skeleton: true, variant: 'champion', glowEyes: 0xff6a3a, scale: s }); this.human.setWeapon('greatsword', 0x7a7a70); break;
       case 'ghoul': this.human = createGhoul({ scale: s, seed: (Math.random() * 1e6) | 0 }); break;
       // the lamp keeper is a wraith that carries its own light: warm where the others are cold
-      case 'wraith': this.human = def.id === 'lampKeeper' ? createWraith({ scale: s, tint: 0x5a4a3a, glow: 0xffb24a }) : createWraith({ scale: s }); break;
+      case 'wraith': this.human = def.id === 'lampKeeper' ? createWraith({ scale: s, tint: 0x5a4a3a, glow: 0xffb24a, lamp: true }) : createWraith({ scale: s, seed: (Math.random() * 1e6) | 0 }); break;
       case 'cultist': this.human = createCultist({ scale: s, seed: (Math.random() * 1e6) | 0 }); break;
       // the tomb warden stands in the frost: pale plate and a cold light, with a shield the crypt's keeper lacks
       case 'guardian':
-        if (def.id === 'tombWarden') { this.human = createCryptGuardian({ scale: s, tint: 0x4a5a6c, glow: 0x9fd8ff }); this.human.setShield(true); }
+        if (def.id === 'tombWarden') { this.human = createCryptGuardian({ scale: s, tint: 0x4a5a6c, glow: 0x9fd8ff }); this.human.setShield(true, 0x3a4a5c); }
         else this.human = createCryptGuardian({ scale: s });
         break;
       case 'spider': this.beast = createSpider({ scale: s }); break;
@@ -152,7 +152,11 @@ export class Enemy {
     const map: Record<AttackKind, [number, number]> = {
       melee: [0.95, 0.55], heavy: [1.4, 0.62], ranged: [1.3, 0.7], slam: [1.8, 0.7], pounce: [1.1, 0.5], bolt: [1.0, 0.6], volley: [1.6, 0.6],
     };
-    const [d, s] = map[kind];
+    let [d, s] = map[kind];
+    // the blow lands where the body shows it: claws rake down early, and the overhead slam meets the ground at half
+    const m: string = this.def.model;
+    if (kind === 'melee' && (m === 'ghoul' || m === 'wraith')) s = 0.47;
+    if (kind === 'heavy' && (m === 'cultist' || m === 'guardian')) s = 0.52;
     const spd = this.speedMult();
     this.attackDur = d / Math.max(0.6, spd);
     this.strikeAt = s;

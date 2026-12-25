@@ -3,19 +3,20 @@
 // Drawn for the pixel-art picture: bones are thick and pale against dark rags and rusted iron, so
 // a ribcage, a skull or a clawed hand still reads when the whole figure is 80 pixels tall.
 import * as THREE from 'three';
-import { matMetal } from './materials';
+import { matStandard } from './materials';
 import { smoothstep, sweep, welded, type V3 } from './util';
 import {
-  TAU, chunk, desat, ell, g3, grid, hash1, hoop, jointW, lerp, loft, loftZ, mix, neckW, rigid, ringAt, ringAtOff, shade, spow, topLight, torsoW, torsoZ,
+  TAU, chunk, desat, ell, g3, grid, hash1, hoop, jointW, lerp, lining, loft, loftZ, mix, neckW, rigid, ringAt, ringAtOff, shade, spow, topLight, torsoW, torsoZ,
   type AO, type Kit, type Ring, type WFn,
 } from './humanoid-kit';
 import { ARM, BONE, Frame, Head, LEG, buildHand, buildLegs, glowMat, limbRings, type Look } from './humanoid-body';
 import {
   buildBellSleeves, buildBelt, buildCloak, buildCuirass, buildFauld, buildHelm, buildHoodUp, buildHuman, buildMantle, buildPack,
-  buildPauldron, buildSkirt,
+  buildPauldron, buildSkirt, corroded,
 } from './humanoid-outfit';
 
-const M: AO = { mat: matMetal, surf: 'metal' };
+/** old iron and bronze: dull, see corroded() */
+const M: AO = { mat: matStandard, surf: 'metal' };
 /** the dark inside of things: a hood with no face in it, the hollow of a ribcage */
 const VOID = 0x09080c;
 const _p = new THREE.Vector3();
@@ -183,6 +184,15 @@ function cracks(F: Frame, glow: number, off: number, big = false): void {
  * plate, a light burning in the breast).
  */
 export function buildSkeleton(K: Kit, L: Look): void {
+  corroded(true);
+  try {
+    skeletonBody(K, L);
+  } finally {
+    corroded(false);
+  }
+}
+
+function skeletonBody(K: Kit, L: Look): void {
   const F = new Frame(K, L);
   const { B } = K;
   const H = new Head(0.112, 0.146, 0.13, 0);
@@ -223,10 +233,14 @@ export function buildSkeleton(K: Kit, L: Look): void {
     } else {
       // the champion's breastplate is long gone: mail on the shoulders, the ribs bare, and under
       // them the light that keeps it walking
-      buildMantle(F, shade(metal, 0.72), { short: 0.45, even: true, surf: 'metal', mat: matMetal });
+      buildMantle(F, shade(metal, 0.72), { short: 0.45, even: true, surf: 'metal' });
       if (L.glow != null) {
-        const zc = torsoZ(F.R, 0, F.ty(1.2), true, -0.03);
-        K.addW(chunk(0.075, 0.1, 0.03, 0.4), 0xffffff, rigid(B.chest), { p: [0, F.ty(1.2), zc], r: [0, 0, Math.PI / 4], mat: glowMat(L.glow) });
+        const gm = glowMat(L.glow);
+        K.addW(chunk(0.1, 0.13, 0.03, 0.4), 0xffffff, rigid(B.chest), { p: [0, F.ty(1.2), torsoZ(F.R, 0, F.ty(1.2), true, -0.016)], r: [0, 0, Math.PI / 4], mat: gm });
+        // and shows between the ribs
+        for (const y of [1.2475, 1.3125]) {
+          for (const s of [-1, 1]) K.addW(chunk(0.1, 0.022, 0.02, 0.3), 0xffffff, rigid(B.chest), { p: [s * 0.085, F.ty(y) - 0.012, torsoZ(F.R, s * 0.085, F.ty(y), true, -0.026)], r: [0, s * 0.5, 0], mat: gm });
+        }
       }
       buildBelt(F, shade(L.belt, 1.1), { buckle: shade(metal, 1.3) });
     }
@@ -391,7 +405,8 @@ export function buildWraith(K: Kit, L: Look): void {
   const F = new Frame(K, L);
   const { B, J } = K;
   const H = new Head(0.117, 0.15, 0.132, 0);
-  const col = L.tunic;
+  // bleached and dusty: a shroud has to show against the dark it is met in
+  const col = mix(L.tunic, 0xb4bcc6, 0.3);
   const tw = torsoW(B, J);
   const lk = F.lk;
   const pale = 0xb9bdb0;
@@ -401,12 +416,13 @@ export function buildWraith(K: Kit, L: Look): void {
     surf: 'cloth',
     paint: (p, n, c) => c.multiplyScalar(0.72 + 0.22 * smoothstep(F.ty(1.0), F.ty(1.38), p.y) + 0.12 * n.y + 0.1 * Math.sin(Math.atan2(p.x, p.z) * 7 + L.seed)),
   });
-  if (L.glow != null) cracks(F, L.glow, 0.012);
+  if (L.lamp) buildLamp(K, B.hdL, L.glow ?? 0xffb24a);
+  else if (L.glow != null) cracks(F, L.glow, 0.012);
 
   // nothing in the hood but the dark and two lights
   K.add(B.head, ell(0.104, 0.128, 0.108, 8, 6), VOID, { p: [0, 0.135, -0.004] });
   if (L.glow != null) {
-    for (const s of [-1, 1]) K.add(B.head, ell(0.024, 0.013, 0.012, 6, 4), 0xffffff, { p: [s * 0.046, 0.15, 0.096], r: [0, 0, s * 0.35], mat: glowMat(L.glow) });
+    for (const s of [-1, 1]) K.add(B.head, ell(0.03, 0.018, 0.014, 6, 4), 0xffffff, { p: [s * 0.048, 0.15, 0.098], r: [0, 0, s * 0.35], mat: glowMat(L.glow) });
   }
   buildMantle(F, shade(col, 1.14), {});
   buildHoodUp(F, H, col, { peak: 1.7, deep: 1.35 });
@@ -427,7 +443,8 @@ export function buildWraith(K: Kit, L: Look): void {
   const cols = 14, rows = 9;
   const tail = (c: number): number => hash1(c * 7 + L.seed * 3 + 1);
   const g = grid(cols, rows, true, (u, v, out) => {
-    const a = u * TAU, s = Math.sin(a), c = Math.cos(a);
+    // wound this way round the cloth faces outward and the light stays inside it
+    const a = -u * TAU, s = Math.sin(a), c = Math.cos(a);
     const cI = Math.round(u * cols) % cols;
     const flare = Math.sin(Math.min(1, v * 1.5) * Math.PI) * 0.09;
     const taper = 1 - 0.5 * smoothstep(0.35, 1, v);
@@ -443,6 +460,8 @@ export function buildWraith(K: Kit, L: Look): void {
     if (p.y > J.knY) return [B.hips, th, smoothstep(yTop - 0.04, J.knY, p.y)];
     return [th, sn, smoothstep(J.knY, J.knY - 0.3, p.y)];
   };
+  // a faint light inside the shroud: it shows through the tears and under the hem
+  if (L.glow != null) K.addW(lining(g, 0.03), 0xffffff, wf, { mat: glowMat(mix(L.glow, 0x0c0c14, 0.35), 1.0) });
   K.sheet(g, col, wf, {
     surf: 'cloth', lining: VOID, thick: 0.016,
     paint: (p, n, c) => {
@@ -454,6 +473,16 @@ export function buildWraith(K: Kit, L: Look): void {
   buildCloak(F);
 }
 
+/** a lit lamp on a short chain; the wraith holds its hands out in front, so the lamp is turned to hang plumb from them */
+function buildLamp(K: Kit, hd: THREE.Bone, glow: number): void {
+  const at: AO = { p: [0, -0.07 * K.P.handK, 0.03], r: [1.85, 0, 0] };
+  const iron = 0x241e1a;
+  K.add(hd, sweep([[0, 0, 0], [0, -0.1, 0]], 0.014, 4), iron, at);
+  K.add(hd, chunk(0.17, 0.055, 0.17, 0.3, 0.4, 0.4).translate(0, -0.12, 0), iron, { ...at, paint: topLight(0.3) });
+  K.add(hd, chunk(0.115, 0.15, 0.115, 0.2).translate(0, -0.22, 0), 0xffffff, { ...at, mat: glowMat(glow) });
+  K.add(hd, chunk(0.16, 0.035, 0.16, 0.3).translate(0, -0.31, 0), iron, at);
+}
+
 // ================================================================ cultist
 
 /** Cultist: a living worshipper of the hollow crown. Long robe, tall pointed hood, a blank bone mask. */
@@ -462,7 +491,7 @@ export function buildCultist(K: Kit, L: Look): void {
   const F = new Frame(K, L);
   const { B, J } = K;
   const H = new Head(0.117, 0.15, 0.132, 0);
-  const col = shade(L.tunic, 0.72);
+  const col = shade(L.tunic, 0.84);
   buildMantle(F, shade(col, 1.2), {});
   buildHoodUp(F, H, col, { peak: 1.2, deep: 1.25, tall: 1 });
   // stole: two long bands down the front, in the cult's colour
@@ -480,8 +509,7 @@ export function buildCultist(K: Kit, L: Look): void {
   }
   // the mark of the crown on the breast: lit from within when the cultist is touched by the void
   const zc = torsoZ(F.R, 0, F.ty(1.27), true, 0.04);
-  if (L.glow != null) K.addW(chunk(0.07, 0.09, 0.02, 0.4), 0xffffff, rigid(B.chest), { p: [0, F.ty(1.27), zc], r: [0, 0, Math.PI / 4], mat: glowMat(L.glow) });
-  else K.addW(chunk(0.07, 0.09, 0.02, 0.4), shade(L.trim, 1.25), rigid(B.chest), { p: [0, F.ty(1.27), zc], r: [0, 0, Math.PI / 4], paint: topLight(0.3) });
+  K.addW(chunk(0.075, 0.095, 0.02, 0.4), 0xffffff, rigid(B.chest), { p: [0, F.ty(1.27), zc], r: [0, 0, Math.PI / 4], mat: L.glow != null ? glowMat(L.glow) : glowMat(L.trim, 1.3) });
   // knucklebones on a cord at the belt
   const bz = torsoZ(F.R, -0.1, F.ty(0.95), true, 0.045);
   for (let i = 0; i < 3; i++) K.addW(chunk(0.03, 0.085 - i * 0.012, 0.03, 0.3), 0xc9c0a8, rigid(B.hips), { surf: 'bone', p: [-0.07 - i * 0.045, F.ty(0.91) - i * 0.012, bz + 0.01], r: [0, 0, 0.2 * (i - 1)] });

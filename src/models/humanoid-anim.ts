@@ -120,11 +120,30 @@ const DIG: Key[] = [
   [0.78, { sx: 0.1, cx: 0, cy: 0.75, sy: 0.3, aRx: -1.3, aRy: 0.8, aRz: 0, eR: -1.0, tR: 0.2, wRx: 0.9, wRy: 0, wRz: 0, lLx: -0.2, kL: 0.25, lRx: 0.1, kR: 0.15 }],
   [1, { sx: 0.2, cy: -0.2, aRx: -1.0, aRy: -0.2, aRz: -0.1, eR: -1.0, tR: 0.2, wRx: 1.9, wRy: 0, wRz: 0, lLx: -0.3, kL: 0.35, lRx: 0.15, kR: 0.2 }],
 ];
-const SLASH_L = mirror(SLASH);
+/** claw rake: the arm is thrown up and out behind the shoulder, then torn down across the body */
+const CLAW: Key[] = [
+  [0, {}],
+  [0.3, { hyaw: -0.3, sy: -0.2, cy: -0.5, sx: -0.25, cx: -0.15, aRx: -2.4, aRy: -0.3, aRz: -0.75, eR: -1.0, tR: 0, wRx: -0.4, wRy: 0, wRz: 0, aLx: -0.9, aLz: 0.5, eL: -1.0, pz: -0.07, lRx: 0.15, kR: 0.25, jaw: 0.6 }],
+  [0.45, { hyaw: 0.15, sy: 0.15, cy: 0.4, sx: 0.35, cx: 0.2, aRx: -1.35, aRy: 0.4, aRz: 0, eR: -0.25, tR: 0, wRx: 0.3, wRy: 0, wRz: 0, pz: 0.12, lLx: -0.45, kL: 0.45, lRx: 0.25, jaw: 0.7 }],
+  [0.6, { hyaw: 0.3, sy: 0.25, cy: 0.65, sx: 0.45, cx: 0.25, aRx: -0.6, aRy: 0.9, aRz: 0, eR: -0.45, tR: 0, wRx: 0.3, wRy: 0, wRz: 0, pz: 0.12, lLx: -0.45, kL: 0.5, lRx: 0.25, jaw: 0.4 }],
+  [1, {}],
+];
+const CLAW_L = mirror(CLAW);
+/** overhead slam: a dip, the weapon heaved straight up with the back arched, then driven into the ground */
+const SLAM: Key[] = [
+  [0, {}],
+  [0.14, { sx: 0.16, cx: 0.1, aRx: -0.6, aRy: 0, aRz: -0.1, eR: -1.2, tR: 0, wRx: 0.6, wRy: 0, wRz: 0, kL: 0.25, kR: 0.25, py: -0.05 }],
+  [0.34, { sx: -0.32, cx: -0.24, aRx: -2.9, aRy: 0, aRz: -0.08, eR: -0.6, tR: 0, wRx: 0.15, wRy: 0, wRz: 0, pz: -0.06, py: 0.03, chy: 0.03, lLx: 0.05 }],
+  [0.5, { sx: 0.55, cx: 0.32, aRx: -0.95, aRy: 0.05, aRz: 0, eR: -0.1, tR: 0, wRx: 1.2, wRy: 0, wRz: 0, pz: 0.14, py: -0.06, lLx: -0.6, kL: 0.75, lRx: 0.3, kR: 0.4 }],
+  [0.7, { sx: 0.6, cx: 0.34, aRx: -0.8, aRy: 0.05, aRz: 0, eR: -0.15, tR: 0, wRx: 1.15, wRy: 0, wRz: 0, pz: 0.14, py: -0.07, lLx: -0.6, kL: 0.8, lRx: 0.3, kR: 0.4 }],
+  [1, {}],
+];
 const INTERACT_L = mirror(INTERACT);
 /** two-armed pounce of the clawed things */
 const POUNCE: Key[] = [
   [0, {}],
+  // gathers itself low with the arms drawn back, then rears with both claws high
+  [0.15, { sx: 0.5, cx: 0.3, py: -0.16, kL: 0.5, kR: 0.5, lLx: -0.35, lRx: -0.35, aRx: 0.5, aRz: -0.4, eR: -0.9, aLx: 0.5, aLz: 0.4, eL: -0.9, jaw: 0.2 }],
   [0.3, { sx: -0.3, cx: -0.2, aRx: -2.6, aRz: -0.5, eR: -1.1, aLx: -2.6, aLz: 0.5, eL: -1.1, pz: -0.08, kL: 0.3, kR: 0.3, jaw: 0.7 }],
   [0.46, { sx: 0.45, cx: 0.25, aRx: -1.3, aRz: -0.1, eR: -0.2, aLx: -1.3, aLz: 0.1, eL: -0.2, pz: 0.16, lLx: -0.6, kL: 0.6, lRx: 0.3, kR: 0.3, jaw: 0.7 }],
   [0.62, { sx: 0.55, cx: 0.3, aRx: -0.7, aRz: -0.1, eR: -0.3, aLx: -0.7, aLz: 0.1, eL: -0.3, pz: 0.16, lLx: -0.6, kL: 0.65, lRx: 0.3, kR: 0.3, jaw: 0.4 }],
@@ -433,8 +452,8 @@ export class Animator {
     const claws = L.creature === 'ghoul' || (L.creature === 'wraith' && carry === 'none');
     const two = !!hold.model?.twoHanded;
     switch (act) {
-      case 'attack1': sample(hold.weapon === 'spear' || hold.weapon === 'dagger' ? THRUST : SLASH, at, t); break;
-      case 'attack2': sample(claws ? SLASH_L : hold.weapon === 'spear' ? THRUST : BACKHAND, at, t); break;
+      case 'attack1': sample(claws ? CLAW : hold.weapon === 'spear' || hold.weapon === 'dagger' ? THRUST : SLASH, at, t); break;
+      case 'attack2': sample(claws ? CLAW_L : hold.weapon === 'spear' ? THRUST : BACKHAND, at, t); break;
       case 'attack3': sample(claws ? POUNCE : CHOP, at, t); break;
       case 'hit': sample(HIT, at, t); break;
       case 'cast': sample(CAST, at, t); break;
@@ -443,7 +462,12 @@ export class Animator {
       case 'block': this.block(t, at); break;
       case 'bowDraw': this.bow(t, at); break;
       case 'roll': this.roll(t, at); break;
-      case 'heavy': this.heavy(t, at); break;
+      case 'heavy':
+        if (L.slam) {
+          sample(SLAM, at, t);
+          if (two) t.w2 = Math.max(t.w2, smoothstep(0, 0.18, at) * (1 - smoothstep(0.86, 1, at)));
+        } else this.heavy(t, at);
+        break;
       case 'dead': this.dead(t, at); break;
       case 'talk': this.talk(t); break;
       default:
