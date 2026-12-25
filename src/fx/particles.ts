@@ -9,7 +9,9 @@ export class ParticleSystem {
   private geo: THREE.BufferGeometry;
   private pos: Float32Array; private col: Float32Array; private siz: Float32Array; private alp: Float32Array;
   private next = 0;
+  private additive: boolean;
   constructor(max: number, additive: boolean, soft = true) {
+    this.additive = additive;
     for (let i = 0; i < max; i++) this.ps.push({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 1, size: 1, size1: 1, r: 1, g: 1, b: 1, drag: 0, grav: 0, alive: false, a: 1 });
     this.geo = new THREE.BufferGeometry();
     this.pos = new Float32Array(max * 3); this.col = new Float32Array(max * 3); this.siz = new Float32Array(max); this.alp = new Float32Array(max);
@@ -23,7 +25,14 @@ export class ParticleSystem {
         void main(){ vC = pcolor; vA = palpha; vec4 mv = modelViewMatrix * vec4(position,1.0); gl_Position = projectionMatrix * mv; gl_PointSize = psize * uScale / max(0.5, -mv.z); }`,
       fragmentShader: `varying vec3 vC; varying float vA; uniform float uHard;
         void main(){ vec2 c = gl_PointCoord - 0.5; float d = length(c); float a = ${soft ? 'smoothstep(0.5, 0.0, d)' : '1.0 - step(0.45, d)'};
-        // pixel-art look: a small diamond of whole pixels with a brighter core instead of a soft disc
+        // pixel-art look. Lights: a small diamond of whole pixels with a brighter core. Smoke and dust: a disc
+        // of whole pixels that thins out through a fixed 4x4 pattern instead of fading smoothly.
+        if (uHard > 1.5) {
+          vec2 q = floor(gl_FragCoord.xy);
+          float b = fract(dot(floor(q * 0.5), vec2(0.5, 0.75)) + 0.0) * 0.5 + fract(q.x * 0.5 + q.y * q.y * 0.75) * 0.5;
+          if ((1.0 - d * 2.0) * vA * 1.5 < b + 0.08) discard;
+          gl_FragColor = vec4(vC, 1.0); return;
+        }
         if (uHard > 0.5) { d = abs(c.x) + abs(c.y); a = d < 0.26 ? 1.0 : 0.5; }
         if (d > 0.5) discard;
         gl_FragColor = vec4(vC, a * vA); }`,
@@ -39,7 +48,7 @@ export class ParticleSystem {
   setView(heightPx: number, hard: boolean) {
     const u = (this.points.material as THREE.ShaderMaterial).uniforms;
     u.uScale.value = heightPx * (hard ? 0.83 : 0.556);
-    u.uHard.value = hard ? 1 : 0;
+    u.uHard.value = hard ? (this.additive ? 1 : 2) : 0;
   }
 
   emit(o: { x: number; y: number; z: number; vx?: number; vy?: number; vz?: number; life: number; size: number; size1?: number; color: THREE.Color | number; drag?: number; grav?: number; spread?: number; vspread?: number; alpha?: number }) {

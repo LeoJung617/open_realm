@@ -208,8 +208,8 @@ export class SkySystem {
     // left, the floor under which nothing ever goes fully black.
     this.hemi.color.set('#a7b6ca').lerp(this.tmpB.set('#ffab7c'), golden * 0.5).lerp(this.tmpB.set('#3d5290'), this.night).lerp(this.tmpB.set('#5a6388'), this.indoor);
     this.hemi.groundColor.set('#3d362b').lerp(this.tmpB.set('#1c1c28'), this.night).lerp(this.tmpB.set('#191922'), this.indoor);
-    this.hemi.intensity = (0.5 + day * 0.32 + this.night * 0.2) * out + this.indoor * 0.34;
-    this.ambient.intensity = (0.12 + this.night * 0.32) * out + this.indoor * 0.3;
+    this.hemi.intensity = (0.5 + day * 0.32 + this.night * 0.2) * out + this.indoor * 0.62;
+    this.ambient.intensity = (0.12 + this.night * 0.32) * out + this.indoor * 0.42;
 
     // Horizon / fog colour, then the region's own haze on top
     const dayH = this.tmpA.set('#8fa0aa').lerp(this.tmpB.set('#6d7477'), oc);
@@ -221,7 +221,7 @@ export class SkySystem {
     }
     this.fog.color.copy(this.horizon).lerp(this.tmpB.set('#030305'), this.indoor);
     this.skyU.uHorizon.value.copy(this.horizon);
-    this.fog.density = (this.fogBase * (1 + this.night * 0.3) + this.extraFog) * out + this.indoor * 0.03;
+    this.fog.density = (this.fogBase * (1 + this.night * 0.3) + this.extraFog) * out + this.indoor * 0.017;
     // atmosphere in-scatter: warm glow toward a low sun, faint cool glow toward the moon
     ATMOS.sunDir.x = lightDir.x; ATMOS.sunDir.y = lightDir.y; ATMOS.sunDir.z = lightDir.z;
     const scat = this.tmpC2.copy(sunCol).multiplyScalar((0.26 + golden * 0.55) * day * (1 - oc * 0.75));

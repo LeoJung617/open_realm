@@ -12,6 +12,9 @@ import { buildSettlements, type Settlements } from '../world/settlements';
 import { FX } from '../fx/particles';
 import { bodyFxWarmup } from '../fx/bodyfx';
 import { Portraits } from './portrait';
+import { Dungeons } from './dungeon';
+import { gainSurveyXp, SURVEY_NAME, SURVEY_XP } from '../logic/survey';
+import { RELIC_MAP } from '../data/relics';
 import { Player } from '../entities/player';
 import { Npc, NPCS } from '../entities/npc';
 import { Enemy } from '../entities/enemy';
@@ -90,6 +93,9 @@ export class Game {
   lantern = new THREE.PointLight(0xffb070, 0, 16, 1.4);
   lightPool!: LightPool;
   portraits!: Portraits;
+  dungeons!: Dungeons;
+  private terrain!: THREE.Object3D;
+  private fading = false;
   private surfRad = new THREE.Color();
   private surfRim = new THREE.Color();
 
@@ -109,7 +115,8 @@ export class Game {
   async init(progress: (f: number, label: string) => Promise<void>) {
     const scene = this.engine.scene;
     await progress(0.05, '대지를 빚는 중');
-    scene.add(createTerrain());
+    this.terrain = createTerrain();
+    scene.add(this.terrain);
     this.sky = new SkySystem(scene);
     this.water = createWater();
     scene.add(this.water.mesh);
@@ -134,6 +141,7 @@ export class Game {
     this.interact = new Interactions(this);
     this.fire = new FireSystem(this);
     this.pickups = new Pickups(this);
+    this.dungeons = new Dungeons(this);
     this.ui.bind(this.state, this.settings, this.uiActions());
     this.ui.statsSummary = () => this.statsSummary();
     this.loadSettings();
@@ -256,6 +264,59 @@ export class Game {
     }
   }
 
+  /** Fades to black, runs `mid` in the dark (a change of place), then fades back in. The world waits meanwhile. */
+  fadeThrough(mid: () => void, out = 0.45, hold = 0.3, back = 0.7) {
+    if (this.fading) return;
+    this.fading = true;
+    this.cancelChannel();
+    this.mode = 'reader'; // holds input and the simulation, as resting does
+    const fade = (this.engine.grade.uniforms as any).uFade;
+    const start = performance.now();
+    let done = false;
+    const step = () => {
+      const el = (performance.now() - start) / 1000;
+      fade.value = el < out ? el / out : el < out + hold ? 1 : Math.max(0, 1 - (el - out - hold) / back);
+      if (el >= out && !done) { done = true; mid(); }
+      if (el < out + hold + back) requestAnimationFrame(step);
+      else { fade.value = 0; this.fading = false; if (this.mode === 'reader') { this.mode = 'play'; this.input.requestLock(); } }
+    };
+    requestAnimationFrame(step);
+  }
+
+  /** Underground the open world is put away: only the dungeon, its fires and the dark remain. */
+  setIndoor(on: boolean) {
+    this.sky.indoor = on ? 1 : 0;
+    this.terrain.visible = !on;
+    this.veg.group.visible = !on;
+    this.settle.group.visible = !on;
+  }
+
+  /** 탐사: the eighth skill, grown by digging, finding and reading (logic/survey.ts). */
+  gainSurvey(amount: number) {
+    const r = gainSurveyXp(this.state.progress, amount);
+    for (const lv of r.ups) { this.ui.notify(`<b>${SURVEY_NAME}</b> 숙련이 <b>${lv}</b>(으)로 올랐다`, 'skill'); audio.play('skillUp', { volume: 0.7 }); }
+    if (r.levelUps > 0) {
+      this.ui.banner('레벨 업', `레벨 ${this.state.progress.charLevel}`);
+      this.ui.notify(`특성을 고를 수 있다 — <b>K</b>`, 'level', 6);
+      audio.play('levelUp');
+      this.fx.heal(this.player.pos.x, this.player.pos.y, this.player.pos.z);
+    }
+    if (r.ups.length || r.levelUps) this.recalcStats();
+  }
+
+  /** A relic joins the collection: its lasting effect applies from now on. Returns false if already owned or unknown. */
+  giveRelic(id: string): boolean {
+    const def = RELIC_MAP[id];
+    if (!def || this.state.relics.includes(id)) return false;
+    this.state.relics.push(id);
+    audio.play('relic');
+    const toast = (this.ui as unknown as { toastRelic?: (d: typeof def) => void }).toastRelic;
+    if (toast) toast.call(this.ui, def); else { this.ui.banner('유물 발견', def.name); this.ui.notify(`<b>${def.name}</b> — ${def.effectText}`, 'quest', 8); }
+    this.gainSurvey(SURVEY_XP.relic);
+    this.recalcStats();
+    return true;
+  }
+
   flag(f: string) { return !!this.state.flags[f]; }
   setFlag(f: string, v = true) { this.state.flags[f] = v; questApi.onFlag(this, f); }
 
@@ -307,6 +368,7 @@ export class Game {
     this.player.placeAt(s.player.x, s.player.z);
     this.player.facing = s.player.facing;
     this.cam.yaw = -s.player.facing + Math.PI;
+    this.dungeons.restore(); // saved underground: back into the same dark
     // restore shard pedestals / bosses
     return true;
   }
@@ -318,6 +380,8 @@ export class Game {
     this.pickups.clear();
     this.fire.clear();
     this.player.revive();
+    this.dungeons.depart({ x: this.state.player.x, z: this.state.player.z });
+    this.setIndoor(false);
     // bosses (unless resolved)
     for (const b of BOSSES) {
       if (this.state.defeated.includes(b.id)) continue;
@@ -340,6 +404,15 @@ export class Game {
       if (!this.flag(`shard${n}`)) this.interact.placeShard(n);
     }
     this.interact.syncCastle();
+  }
+
+  /** A monster placed by something other than the spawn table (a dungeon pack, an ambush). Null for an unknown id. */
+  spawnFoe(id: string, x: number, z: number, o: { level?: number; tag?: string; dungeon?: boolean; alert?: boolean } = {}): Enemy | null {
+    const def = ENEMIES[id];
+    if (!def) return null;
+    const e = this.spawnEnemy(id, x, z, o.level !== undefined ? Math.max(0, o.level - def.level) : 0, o.tag ?? '');
+    if (o.alert) { e.awareness = 1; e.setState('chase'); }
+    return e;
   }
 
   spawnEnemy(id: string, x: number, z: number, levelBonus = 0, tag = ''): Enemy {
@@ -609,9 +682,13 @@ export class Game {
     this.regionHaze(ppos.x, ppos.z);
     this.sky.update(this.state.dayTime, ppos, t, (e) => (this.engine.renderer.toneMappingExposure = e));
     // the wanderer's lantern: a warm pool of light at night and underground, the rest falls into the dark
-    this.lantern.position.set(ppos.x, ppos.y + 2.2, ppos.z);
+    // held a little toward the viewer, so the side of the wanderer that the player sees is the lit one
+    const cpos = this.engine.camera.position;
+    const lk = 0.9 / Math.max(0.5, Math.hypot(cpos.x - ppos.x, cpos.z - ppos.z));
+    this.lantern.position.set(ppos.x + (cpos.x - ppos.x) * lk, ppos.y + 2.0, ppos.z + (cpos.z - ppos.z) * lk);
     const dark = Math.max(THREE.MathUtils.smoothstep(this.sky.night, 0.25, 0.85), this.sky.indoor);
-    this.lantern.intensity = dark * (8.5 + Math.sin(t * 9.1) * 0.35 + Math.sin(t * 23.7) * 0.2);
+    this.lantern.intensity = dark * (8.5 + this.sky.indoor * 3 + Math.sin(t * 9.1) * 0.35 + Math.sin(t * 23.7) * 0.2);
+    this.lantern.distance = 16 + this.sky.indoor * 6;
     this.engine.scene.environmentIntensity = (0.03 + (1 - this.sky.night) * 0.26) * (1 - this.sky.indoor);
     this.updateSurfaceLights();
     this.water.update(t, this.sky.sunDir, this.sky.sun.color, this.sky.horizonColor, this.sky.night, this.weatherFx.rain, this.sky.zenithColor);
@@ -624,8 +701,9 @@ export class Game {
     if (!indoor) this.grass.update(t, ppos, ppos, this.weatherFx.wind);
     const ffZone = indoor ? 0 : Math.max(regionMasks(ppos.x, ppos.z).bog, 0.5 * (1 - regionMasks(ppos.x, ppos.z).snow));
     this.fx.setView(this.engine.renderer.domElement.height, this.engine.pixelLines > 0);
-    this.fx.update(realDt, t, camPos, indoor ? 0 : this.weatherFx.rain, this.sky.night, ffZone);
+    this.fx.update(realDt, t, camPos, indoor ? 0 : this.weatherFx.rain, indoor ? 1 : this.sky.night, ffZone);
     this.updateFires(realDt);
+    this.dungeons.update(realDt, t);
     for (const b of this.settle.windmillBlades) b.rotation.z += realDt * (0.4 + this.weatherFx.wind * 0.8);
     // window glow at night
     this.interact.updateVisuals(realDt, t);
@@ -776,7 +854,8 @@ export class Game {
     const region = regionAt(p.x, p.z);
     let nearFire = 0;
     for (const f of this.settle.fires) { const d = Math.hypot(f.x - p.x, f.z - p.z); if (d < 10) nearFire = Math.max(nearFire, 1 - d / 10); }
-    audio.updateAmbient({ dayTime: this.state.dayTime, rain: this.weatherFx.rain, wind: this.weatherFx.wind, region, nearFire }, dt);
+    const under = !!this.state.dungeon;
+    audio.updateAmbient({ dayTime: this.state.dayTime, rain: under ? 0 : this.weatherFx.rain, wind: under ? 0.05 : this.weatherFx.wind, region, nearFire, underground: under }, dt);
     let mood: any = 'explore_day';
     if (this.mode === 'ending') mood = 'victory';
     else if (this.bossTarget && this.bossTarget.alive && this.bossTarget.hostile) mood = 'boss';
@@ -790,14 +869,15 @@ export class Game {
   updateHud() {
     const p = this.player.pos;
     const reg = regionAt(p.x, p.z);
-    const regionName = ({ meadow: '발드렌 평원', village: '애쉬포드', forest: '늑대숲', bog: '잿빛 늪', snow: '서리봉', castle: '발드렌 왕성' } as Record<string, string>)[reg];
+    const inside = this.dungeons.inside;
+    const regionName = inside ? inside.name : ({ meadow: '발드렌 평원', village: '애쉬포드', forest: '늑대숲', bog: '잿빛 늪', snow: '서리봉', castle: '발드렌 왕성' } as Record<string, string>)[reg];
     const enemies = this.enemies.filter((e) => e.alive && e.hostile && e.awareness > 0.3 && e.pos.distanceTo(p) < 50).map((e) => ({ x: e.pos.x, z: e.pos.z }));
     let boss: { name: string; frac: number } | null = null;
     const bt = this.bossTarget;
     if (bt && bt.alive && bt.hostile && bt.pos.distanceTo(p) < 60) boss = { name: `${bt.def.name}${bt.def.title ? ' — ' + bt.def.title : ''}`, frac: bt.hp / bt.maxHp };
     const qt = questApi.trackedText(this);
     this.ui.updateHud({
-      camYaw: this.cam.yaw, px: p.x, pz: p.z, region: `${regionName} · ${WEATHER_NAMES[this.state.weather]}`, clock: `${this.state.day}일째 ${clockString(this.state.dayTime)}`,
+      camYaw: this.cam.yaw, px: p.x, pz: p.z, region: inside ? regionName : `${regionName} · ${WEATHER_NAMES[this.state.weather]}`, clock: `${this.state.day}일째 ${clockString(this.state.dayTime)}`,
       questText: qt, questTarget: questApi.target(this), enemies, crouching: this.player.crouching, awareness: this.maxAwareness,
       bow: this.player.weaponMode === 'bow' && (this.player.aiming || this.player.action === 'bow'), prompt: this.mode === 'play' ? this.interact.promptHtml : null,
       boss, cooldowns: this.cooldowns, fps: this.engine.fps, weaponMode: this.player.weaponMode,
@@ -893,6 +973,7 @@ export class Game {
   respawn() {
     const camp = LOC[this.state.lastCamp] ?? LOC.camp_ashford;
     this.player.revive();
+    this.dungeons.depart({ x: camp.x + 2, z: camp.z + 2 }); // fell underground: carried back up to the fire
     this.player.placeAt(camp.x + 2, camp.z + 2);
     this.recalcStats();
     this.state.hp = this.maxHp; this.state.mp = this.maxMp; this.state.sp = this.maxSp;

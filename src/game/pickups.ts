@@ -20,6 +20,8 @@ export class Pickups {
   constructor(g: Game) { this.g = g; }
 
   clear() { for (const p of this.list) this.g.engine.scene.remove(p.mesh); this.list = []; }
+  /** Removes the drops lying where `test` says (left behind in a place the wanderer has gone from). */
+  clearWhere(test: (pos: THREE.Vector3) => boolean) { for (const p of [...this.list]) if (test(p.pos)) this.remove(p); }
 
   drop(x: number, z: number, items: Item[], kind: 'normal' | 'boss' | 'chest') {
     const gold = items.filter((i) => i.baseId === 'gold').reduce((a, i) => a + (i.stack ?? 1), 0);
